@@ -86,6 +86,29 @@
 	/delete-property/ usb-role-switch;
 };
 
+&usb_1_dwc3_hs {
+	/delete-property/ remote-endpoint;
+};
+
+&pmic_glink_hs_in {
+	/delete-property/ remote-endpoint;
+};
+
+/*
+ * Temporary/bring-up diagnostic: skip qcom_icc_rpmh_configure_qos() MMIO writes
+ * while keeping all interconnect providers and BCM voters active.
+ */
+&aggre1_noc { /delete-property/ reg; };
+&aggre2_noc { /delete-property/ reg; };
+&cnoc_cfg { /delete-property/ reg; };
+&cnoc_main { /delete-property/ reg; };
+&gem_noc { /delete-property/ reg; };
+&lpass_ag_noc { /delete-property/ reg; };
+&mmss_noc { /delete-property/ reg; };
+&nsp_noc { /delete-property/ reg; };
+&pcie_anoc { /delete-property/ reg; };
+&system_noc { /delete-property/ reg; };
+
 /*
  * Stock UFS wiring from live-fdt.dts (ufshc@1d84000 / ufsphy_mem@1d80000):
  * GPIO 167 active-low reset, PM7550 L12 (vcc, 800 mA), PMR735B L4 (vccq2, 750 mA),
