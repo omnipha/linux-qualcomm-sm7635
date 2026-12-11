@@ -415,6 +415,7 @@ CONFIG_ARM_SMC_WATCHDOG=y
 CONFIG_UNIPHIER_WATCHDOG=y
 CONFIG_PM8916_WATCHDOG=m
 CONFIG_APPLE_WATCHDOG=m
+CONFIG_GUNYAH_WATCHDOG=y
 CONFIG_MFD_SPMI_PMIC=y
 CONFIG_RZ_MTU3=y
 CONFIG_MFD_QCOM_PM8008=m
@@ -858,4 +859,4 @@ CONFIG_BOOTPARAM_HUNG_TASK_PANIC=1
 CONFIG_ARM64_VA_BITS_39=y
 CONFIG_ARM64_PA_BITS_48=y
 CONFIG_BOOT_CONFIG=y
-CONFIG_CMDLINE="earlycon=tty0 console=tty0 console=ttyGS0 ignore_loglevel loglevel=8 printk.time=1 clk_ignore_unused pd_ignore_unused nokaslr panic=5"
+CONFIG_CMDLINE="earlycon=tty0 console=tty0 console=ttyGS0 ignore_loglevel loglevel=8 printk.time=1 clk_ignore_unused pd_ignore_unused nokaslr oops=panic panic=60 sm7635_watchdog=600"

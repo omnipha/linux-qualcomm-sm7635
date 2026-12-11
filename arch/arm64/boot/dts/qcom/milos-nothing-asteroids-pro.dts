@@ -28,7 +28,7 @@
 		ranges;
 
 		stdout-path = "framebuffer0";
-		bootargs = "earlycon=tty0 console=tty0 console=ttyGS0 ignore_loglevel loglevel=8 printk.time=1 clk_ignore_unused pd_ignore_unused panic=5";
+		bootargs = "earlycon=tty0 console=tty0 console=ttyGS0 ignore_loglevel loglevel=8 printk.time=1 clk_ignore_unused pd_ignore_unused oops=panic panic=60 sm7635_watchdog=600";
 
 		/*
 		 * Bootloader continuous-splash framebuffer:

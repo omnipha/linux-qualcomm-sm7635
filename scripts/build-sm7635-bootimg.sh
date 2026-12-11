@@ -42,7 +42,7 @@ if [ -z "$PUBKEY" ]; then
 	fi
 fi
 
-DEFAULT_CMDLINE="earlycon=tty0 console=tty0 console=ttyGS0 ignore_loglevel loglevel=8 printk.time=1 clk_ignore_unused pd_ignore_unused panic=5"
+DEFAULT_CMDLINE="earlycon=tty0 console=tty0 console=ttyGS0 ignore_loglevel loglevel=8 printk.time=1 clk_ignore_unused pd_ignore_unused oops=panic panic=60 sm7635_watchdog=600"
 CMDLINE=${CMDLINE:-$DEFAULT_CMDLINE}
 VENDOR_CMDLINE=${VENDOR_CMDLINE:-"$DEFAULT_CMDLINE bootconfig"}
 
@@ -195,7 +195,7 @@ for opt in CONFIG_USB_GADGET CONFIG_CONFIGFS_FS CONFIG_USB_CONFIGFS \
 	CONFIG_VT CONFIG_VT_CONSOLE CONFIG_FRAMEBUFFER_CONSOLE \
 	CONFIG_FONT_TER16x32 CONFIG_PSTORE CONFIG_PSTORE_RAM \
 	CONFIG_PSTORE_CONSOLE CONFIG_NVMEM_REBOOT_MODE \
-	CONFIG_NVMEM_SPMI_SDAM CONFIG_DEVTMPFS CONFIG_DEVTMPFS_MOUNT \
+	CONFIG_NVMEM_SPMI_SDAM CONFIG_GUNYAH_WATCHDOG CONFIG_DEVTMPFS CONFIG_DEVTMPFS_MOUNT \
 	CONFIG_RD_LZ4; do
 	grep -qx "${opt}=y" "$OUT_DIR/.config" || die "kernel .config missing ${opt}=y"
 done
@@ -534,6 +534,11 @@ ramdisk_bytes = stock[ramdisk_off:ramdisk_off + rsz]
 vtab_bytes = stock[vtab_off:vtab_off + vtab_sz]
 bc_bytes = stock[bc_off:bc_off + bc_sz]
 
+orig_cmd = fields[6].split(b"\x00", 1)[0].decode("ascii")
+patched_cmd = " ".join(tok for tok in orig_cmd.split() if tok != "nosoftlockup").encode("ascii")
+if len(patched_cmd) >= 2048:
+    raise SystemExit(f"patched vendor cmdline too long ({len(patched_cmd)} B)")
+fields[6] = patched_cmd.ljust(2048, b"\x00")
 fields[10] = len(new_dtb)
 new_hdr = struct.pack(HDR_FMT, *fields)
 prefix = b"".join([

@@ -122,6 +122,7 @@ if vboot_swap.exists():
     check("vendor_boot-dtb-swap.img size == 100663296", len(vs_bytes) == 100663296)
     check("vendor_boot-dtb-swap.img header version == 4", "vendor boot image header version: 4" in vs_info)
     check("vendor_boot-dtb-swap.img dtb matches Pro DTB", (vs_out / "dtb").read_bytes() == dtb_pro)
+    check("vendor_boot-dtb-swap.img strips nosoftlockup from vendor cmdline", "nosoftlockup" not in vs_info)
     check("vendor_boot-dtb-swap.img preserves AVB0 and AVBf tail",
           vs_bytes[18255872:18255876] == b"AVB0" and vs_bytes[-64:-60] == b"AVBf")
 

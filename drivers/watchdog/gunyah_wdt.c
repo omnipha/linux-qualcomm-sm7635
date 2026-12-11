@@ -7,6 +7,7 @@
 #include <linux/delay.h>
 #include <linux/errno.h>
 #include <linux/kernel.h>
+#include <linux/mod_devicetable.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/watchdog.h>
@@ -30,6 +31,13 @@
  */
 #define WDT_CTRL_ENABLE  (BIT(1) | BIT(0))
 #define WDT_CTRL_DISABLE BIT(1)
+
+/*
+ * Although Gunyah expects 16-bit unsigned int values as timeout values in
+ * milliseconds, values above 0x8000 are reserved, capping the hardware
+ * timeout to 32 seconds.
+ */
+#define GUNYAH_WDT_MAX_HW_TIMEOUT_MS	(32 * MSEC_PER_SEC)
 
 enum gunyah_error {
 	GUNYAH_ERROR_OK				= 0,
@@ -74,7 +82,8 @@ static int gunyah_wdt_start(struct watchdog_device *wdd)
 		return ret;
 	}
 
-	timeout_ms = wdd->timeout * 1000;
+	timeout_ms = min(wdd->timeout,
+			 wdd->max_hw_heartbeat_ms / MSEC_PER_SEC) * MSEC_PER_SEC;
 	ret = gunyah_wdt_call(GUNYAH_WDT_SET_TIME, timeout_ms, timeout_ms);
 	if (ret) {
 		dev_err(dev, "%s: Failed to set timeout for gunyah wdt %d\n",
@@ -123,14 +132,16 @@ static int gunyah_wdt_get_time_since_last_ping(void)
 
 static unsigned int gunyah_wdt_get_timeleft(struct watchdog_device *wdd)
 {
+	unsigned int hw_timeout = min(wdd->timeout,
+				      wdd->max_hw_heartbeat_ms / MSEC_PER_SEC);
 	int seconds_since_last_ping;
 
 	seconds_since_last_ping = gunyah_wdt_get_time_since_last_ping();
 	if (seconds_since_last_ping < 0 ||
-	    seconds_since_last_ping > wdd->timeout)
+	    seconds_since_last_ping > hw_timeout)
 		return 0;
 
-	return wdd->timeout - seconds_since_last_ping;
+	return hw_timeout - seconds_since_last_ping;
 }
 
 static int gunyah_wdt_restart(struct watchdog_device *wdd,
@@ -186,14 +197,9 @@ static int gunyah_wdt_probe(struct platform_device *pdev)
 	wdd->ops = &gunyah_wdt_ops;
 	wdd->parent = dev;
 
-	/*
-	 * Although Gunyah expects 16-bit unsigned int values as timeout values
-	 * in milliseconds, values above 0x8000 are reserved. This limits the
-	 * max timeout value to 32 seconds.
-	 */
-	wdd->max_timeout = 32; /* seconds */
+	wdd->max_hw_heartbeat_ms = GUNYAH_WDT_MAX_HW_TIMEOUT_MS;
 	wdd->min_timeout = 1; /* seconds */
-	wdd->timeout = wdd->max_timeout;
+	wdd->timeout = GUNYAH_WDT_MAX_HW_TIMEOUT_MS / MSEC_PER_SEC;
 
 	gunyah_wdt_stop(wdd);
 	platform_set_drvdata(pdev, wdd);
@@ -238,6 +244,12 @@ static DEFINE_SIMPLE_DEV_PM_OPS(gunyah_wdt_pm_ops, gunyah_wdt_suspend, gunyah_wd
  * allows this driver to operate independently of the devicetree and avoids
  * adding the non-hardware nodes to the devicetree.
  */
+static const struct of_device_id gunyah_wdt_of_match[] = {
+	{ .compatible = "qcom,gh-watchdog" },
+	{}
+};
+MODULE_DEVICE_TABLE(of, gunyah_wdt_of_match);
+
 static const struct platform_device_id gunyah_wdt_id[] = {
 	{ .name = "gunyah-wdt" },
 	{}
@@ -247,6 +259,7 @@ MODULE_DEVICE_TABLE(platform, gunyah_wdt_id);
 static struct platform_driver gunyah_wdt_driver = {
 	.driver = {
 		.name = "gunyah-wdt",
+		.of_match_table = gunyah_wdt_of_match,
 		.pm = pm_sleep_ptr(&gunyah_wdt_pm_ops),
 	},
 	.id_table = gunyah_wdt_id,

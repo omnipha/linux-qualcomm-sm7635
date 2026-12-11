@@ -54,7 +54,7 @@ done
 # Watchdog returning to bootloader fastboot unless /run/keep is touched.
 # Override timeout with cmdline sm7635_watchdog=<seconds> or
 # reboot_bootloader_after=<seconds> (0 disables).
-watchdog_s=150
+watchdog_s=600
 panic_on_no_udc=0
 for arg in $(cat /proc/cmdline 2>/dev/null || true); do
 	case "$arg" in
