@@ -5,8 +5,9 @@
 # Nothing Phone (3a) Pro (A059P, SM7635 / Milos, unit mb003).
 #
 # Produces in DIST_DIR (default: <OUT_DIR>/dist):
-#   - boot.img            (Android header v4: gzipped Image.gz + cmdline)
-#   - init_boot.img       (Android header v4: BusyBox + Dropbear initramfs)
+#   - boot.img             (Android header v4: gzipped Image.gz + cmdline)
+#   - boot-signed-tail.img (optional 100 MiB boot.img preserving stock AVB tail)
+#   - init_boot.img        (Android header v4: BusyBox + Dropbear initramfs)
 #   - vendor_boot.img     (Android header v4: Pro DTB + vendor ramdisk + bootconfig)
 #   - boot-standalone.img (Android header v2: Image.gz + initramfs + Pro DTB for fastboot boot)
 #   - dtbo-empty.img      (Empty DTBO table v0 for neutralizing dtbo_b)
@@ -52,6 +53,20 @@ BOOT_DTB_OFFSET="0x01f00000"
 
 CLEAN_BUILD=0
 SKIP_KERNEL=0
+STOCK_BOOT=${STOCK_BOOT:-}
+NO_STOCK_TAIL=0
+
+if [ -z "$STOCK_BOOT" ]; then
+	for cand in \
+		"$HOME/phone-second-life-data/mb003/parts/boot_b.img" \
+		"$HOME/phone-second-life-data/mb003/parts/boot_a.img" \
+		"$HOME/github_repos/phone-second-life/devices/mb003/boot/stock-2026-10-19/boot_b.img.xz"; do
+		if [ -f "$cand" ]; then
+			STOCK_BOOT="$cand"
+			break
+		fi
+	done
+fi
 
 usage() {
 	cat <<EOF
@@ -65,6 +80,8 @@ Options:
   --pubkey PATH          SSH public key to bake (default: ~/.ssh/id_ed25519.pub)
   --busybox-deb PATH     busybox-static arm64 .deb (default: $BUSYBOX_DEB)
   --dropbear-tar PATH    dropbear source tarball (default: $DROPBEAR_TARBALL)
+  --stock-boot PATH      Stock boot_a/b image (.img or .img.xz) for signed-tail boot-signed-tail.img
+  --no-stock-tail        Do not generate boot-signed-tail.img
   -j, --jobs N           Parallel build jobs (default: $JOBS)
   -h, --help             Show this help
 EOF
@@ -79,6 +96,8 @@ while [ "$#" -gt 0 ]; do
 		--pubkey) PUBKEY="$2"; shift 2 ;;
 		--busybox-deb) BUSYBOX_DEB="$2"; shift 2 ;;
 		--dropbear-tar) DROPBEAR_TARBALL="$2"; shift 2 ;;
+		--stock-boot) STOCK_BOOT="$2"; shift 2 ;;
+		--no-stock-tail) NO_STOCK_TAIL=1; shift ;;
 		-j|--jobs) JOBS="$2"; shift 2 ;;
 		-h|--help) usage; exit 0 ;;
 		*) echo "error: unknown option: $1" >&2; usage >&2; exit 1 ;;
@@ -367,9 +386,43 @@ hdr = struct.pack(">8I", 0xd7b7ab1e, 32, 32, 32, 0, 32, 4096, 0)
 pathlib.Path(sys.argv[1]).write_bytes(hdr.ljust(4096, b"\x00"))
 PY
 
+SIGNED_TAIL_OPT=""
+if [ "$NO_STOCK_TAIL" -eq 0 ] && [ -n "$STOCK_BOOT" ] && [ -f "$STOCK_BOOT" ]; then
+	python3 - "$DIST_DIR/boot.img" "$STOCK_BOOT" "$DIST_DIR/boot-signed-tail.img" <<'PY'
+import lzma, pathlib, struct, sys
+
+boot_prefix = pathlib.Path(sys.argv[1]).read_bytes()
+stock_path = pathlib.Path(sys.argv[2])
+out_path = pathlib.Path(sys.argv[3])
+
+if stock_path.suffix == ".xz":
+    stock = lzma.decompress(stock_path.read_bytes())
+else:
+    stock = stock_path.read_bytes()
+
+TAIL_OFF = 13955072
+VBMETA_OFF = 13971456
+PART_SIZE = 100663296
+
+if len(stock) != PART_SIZE:
+    raise SystemExit(f"stock boot image size {len(stock)} != {PART_SIZE}")
+if stock[TAIL_OFF:TAIL_OFF+4] != b"AVB0" or stock[VBMETA_OFF:VBMETA_OFF+4] != b"AVB0":
+    raise SystemExit("stock boot image missing expected AVB0 records")
+if stock[-64:-60] != b"AVBf":
+    raise SystemExit("stock boot image missing terminal AVBf footer")
+if len(boot_prefix) > TAIL_OFF:
+    raise SystemExit(f"boot.img ({len(boot_prefix)} B) exceeds stock signed-tail offset {TAIL_OFF} B")
+
+out = boot_prefix + bytes(TAIL_OFF - len(boot_prefix)) + stock[TAIL_OFF:]
+assert len(out) == PART_SIZE
+out_path.write_bytes(out)
+PY
+	SIGNED_TAIL_OPT="boot-signed-tail.img"
+fi
+
 (
 	cd "$DIST_DIR"
-	sha256sum boot.img init_boot.img vendor_boot.img boot-standalone.img \
+	sha256sum boot.img $SIGNED_TAIL_OPT init_boot.img vendor_boot.img boot-standalone.img \
 		dtbo-empty.img Image.gz milos-nothing-asteroids-pro.dtb \
 		initramfs.cpio.lz4 vendor_ramdisk.cpio.lz4 > SHA256SUMS
 )

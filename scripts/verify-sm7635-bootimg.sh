@@ -94,6 +94,23 @@ check("vendor_boot DTB contains qcom,msm-id", "qcom,msm-id =" in dts_text)
 check("vendor_boot DTB contains qcom,board-id", "qcom,board-id =" in dts_text)
 check("vendor_boot DTB contains simple-framebuffer", '"simple-framebuffer"' in dts_text)
 
+signed_tail = dist / "boot-signed-tail.img"
+if signed_tail.exists():
+    st_out = tmp / "signed_tail"
+    st_info = subprocess.check_output(
+        ["unpack_bootimg", "--boot_img", str(signed_tail), "--out", str(st_out)],
+        text=True,
+    )
+    st_bytes = signed_tail.read_bytes()
+    boot_bytes = (dist / "boot.img").read_bytes()
+    check("boot-signed-tail.img size == 100663296", len(st_bytes) == 100663296)
+    check("boot-signed-tail.img header version == 4", "boot image header version: 4" in st_info)
+    check("boot-signed-tail.img kernel matches Image.gz", (st_out / "kernel").read_bytes() == img_gz)
+    check("boot-signed-tail.img zero-padded before offset 13955072",
+          len(boot_bytes) <= 13955072 and st_bytes[len(boot_bytes):13955072] == bytes(13955072 - len(boot_bytes)))
+    check("boot-signed-tail.img preserves AVB0 records and AVBf footer",
+          st_bytes[13955072:13955076] == b"AVB0" and st_bytes[13971456:13971460] == b"AVB0" and st_bytes[-64:-60] == b"AVBf")
+
 # Verify dtbo-empty.img header
 dtbo_bytes = (dist / "dtbo-empty.img").read_bytes()
 magic, total_sz, hdr_sz, entry_sz, entry_cnt, entries_off, page_sz, ver = struct.unpack(">8I", dtbo_bytes[:32])
