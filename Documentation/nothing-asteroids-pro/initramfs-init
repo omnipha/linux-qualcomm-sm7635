@@ -11,10 +11,11 @@ mount -t sysfs sysfs /sys 2>/dev/null || true
 if ! mount -t devtmpfs devtmpfs /dev 2>/dev/null; then
 	mount -t tmpfs devtmpfs /dev 2>/dev/null || true
 fi
-mkdir -p /dev/pts /sys/fs/pstore
+mkdir -p /dev/pts /sys/fs/pstore /sys/kernel/debug
 mount -t devpts devpts /dev/pts 2>/dev/null || true
 mount -t configfs configfs /sys/kernel/config 2>/dev/null || true
 mount -t pstore pstore /sys/fs/pstore 2>/dev/null || true
+mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null || true
 mount -t tmpfs tmpfs /run 2>/dev/null || true
 
 [ -e /dev/null ] || mknod /dev/null c 1 3
