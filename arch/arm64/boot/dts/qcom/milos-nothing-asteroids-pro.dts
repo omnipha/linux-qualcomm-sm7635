@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * Device tree for Nothing Phone (3a) Pro (A059P, SM7635 / Milos, unit mb003).
+ *
+ * Built on top of the upstream Nothing Phone (3a) tree
+ * (milos-nothing-asteroids.dts). Non-upstream board values are sourced from the
+ * archived mb003 stock live FDT (~phone-second-life-data/mb003/dtb/live-fdt.dts)
+ * and stock DTBO entry 65 (dtbo_a.65.dtb).
+ */
+
+#include "milos-nothing-asteroids.dts"
+
+/ {
+	model = "Nothing Phone (3a) Pro";
+	compatible = "nothing,asteroids-pro", "nothing,asteroids", "qcom,milos";
+
+	/*
+	 * Stock live FDT root match IDs (live-fdt.dts lines 6 and 10):
+	 * SoC ID 0x27c = SM7635 / Volcano v1.0, Board ID 0x0b = Volcano QRD Pro.
+	 * Required by Qualcomm ABL to select this DTB from vendor_boot.
+	 */
+	qcom,msm-id = <0x280 0x10000 0x281 0x10000 0x27c 0x10000>;
+	qcom,board-id = <0x0b 0x00>;
+
+	chosen {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		stdout-path = "framebuffer0";
+		bootargs = "earlycon=tty0 console=tty0 console=ttyGS0 ignore_loglevel loglevel=8 printk.time=1 clk_ignore_unused pd_ignore_unused panic=5";
+
+		/*
+		 * Bootloader continuous-splash framebuffer:
+		 * - Base/size: 0xe3940000 / 0x2b00000 (live-fdt.dts splash_region, 44032 KB)
+		 * - Panel geometry: 1080x2392 a8r8g8b8 (console-ramoops-0 fts_get_dt_coords)
+		 * Clocks and power domains are omitted so simpledrm probes without
+		 * waiting on dispcc.
+		 */
+		framebuffer0: framebuffer@e3940000 {
+			compatible = "simple-framebuffer";
+			reg = <0x0 0xe3940000 0x0 0x2b00000>;
+			width = <1080>;
+			height = <2392>;
+			stride = <(1080 * 4)>;
+			format = "a8r8g8b8";
+		};
+	};
+
+	reserved-memory {
+		/* Matches live-fdt.dts splash_region at 0xe3940000..0xe643ffff. */
+		cont_splash_mem: cont-splash@e3940000 {
+			reg = <0x0 0xe3940000 0x0 0x2b00000>;
+			no-map;
+		};
+	};
+};
+
+/*
+ * Stock DTBO entry 65 (dtbo_a.65.dtb fragment@15) raises PM7550 L22 to 3.3 V
+ * (0x325aa0 uV) instead of the 3.2 V inherited from asteroids.
+ */
+&vreg_l22b {
+	regulator-min-microvolt = <3300000>;
+	regulator-max-microvolt = <3300000>;
+};
+
+/*
+ * Stock live FDT eUSB2 repeater tuning (live-fdt.dts eusb2-repeater@fd00,
+ * qcom,param-override-seq = <0x06 0x51 0x01 0x53 0x05 0x54 0x03 0x55 0x06 0x57 0x03 0x59>).
+ */
+&pmiv0104_eusb2_repeater {
+	qcom,tune-usb2-amplitude = /bits/ 8 <0x6>;
+	qcom,tune-usb2-disc-thres = /bits/ 8 <0x1>;
+	qcom,squelch-detector-bp = <(-1000)>;
+	qcom,tune-usb2-preem = /bits/ 8 <0x6>;
+};
+
+/*
+ * Force peripheral-mode USB 2.0 High-Speed so DWC3 binds directly in gadget
+ * mode during early initramfs without waiting for ADSP/pmic-glink.
+ */
+&usb_1 {
+	dr_mode = "peripheral";
+	maximum-speed = "high-speed";
+	/delete-property/ usb-role-switch;
+};
