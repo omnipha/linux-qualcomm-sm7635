@@ -1,0 +1,66 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
+#
+# Reboot SM7635 / Nothing Phone (3a) Pro directly into bootloader fastboot
+# (18d1:d00d) via nvmem-reboot-mode (PMK8550 SDAM sdam@7100 restart@48,
+# mode-bootloader = 0x02).
+set -eu
+
+if [ "$(id -u)" -ne 0 ]; then
+	echo "reboot-fastboot: must run as root" >&2
+	exit 1
+fi
+
+delay="${1:-2}"
+case "${delay}" in
+	''|*[!0-9]*)
+		echo "usage: reboot-fastboot [panic_delay_seconds]" >&2
+		exit 2
+		;;
+esac
+
+if [ -d /run/pstore ]; then
+	dmesg > /run/pstore/live-dmesg.txt 2>/dev/null || true
+fi
+echo "reboot-fastboot: programming bootloader mode (nvmem-reboot-mode 0x02)" > /dev/kmsg 2>/dev/null || true
+sync
+
+has_bootloader=0
+if [ -r /sys/class/reboot-mode/nvmem-reboot-mode/reboot_modes ]; then
+	modes="$(cat /sys/class/reboot-mode/nvmem-reboot-mode/reboot_modes 2>/dev/null || true)"
+	echo "reboot-fastboot: reboot_modes=[${modes}]" > /dev/kmsg 2>/dev/null || true
+	for m in ${modes}; do
+		if [ "${m}" = "bootloader" ]; then
+			has_bootloader=1
+			break
+		fi
+	done
+fi
+
+if [ "${has_bootloader}" -eq 1 ] && [ -x /bin/restart2 ]; then
+	/bin/restart2 bootloader || true
+	sleep 2
+fi
+
+sysrq_mask="$(cat /proc/sys/kernel/sysrq 2>/dev/null || echo 0)"
+case "${sysrq_mask}" in
+	''|*[!0-9]*) sysrq_mask=0 ;;
+esac
+
+if [ -w /proc/sysrq-trigger ] && { [ "${sysrq_mask}" -eq 1 ] || [ "$((sysrq_mask & 8))" -ne 0 ]; }; then
+	echo "reboot-fastboot: panic=${delay} + sysrq-c (mask=${sysrq_mask} has_bootloader=${has_bootloader})" > /dev/kmsg 2>/dev/null || true
+	echo "${delay}" > /proc/sys/kernel/panic 2>/dev/null || true
+	echo c > /proc/sysrq-trigger 2>/dev/null || true
+	sleep 5
+fi
+
+if [ -w /proc/sysrq-trigger ] && { [ "${sysrq_mask}" -eq 1 ] || [ "$((sysrq_mask & 128))" -ne 0 ]; }; then
+	echo "reboot-fastboot: guarded sysrq-b fallback (mask=${sysrq_mask})" > /dev/kmsg 2>/dev/null || true
+	echo b > /proc/sysrq-trigger 2>/dev/null || true
+	sleep 2
+fi
+
+if command -v reboot >/dev/null 2>&1; then
+	exec reboot -f
+fi
+exit 1

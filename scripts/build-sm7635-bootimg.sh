@@ -1,0 +1,379 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Reproducible kernel, DTB, initramfs, and Android boot image builder for
+# Nothing Phone (3a) Pro (A059P, SM7635 / Milos, unit mb003).
+#
+# Produces in DIST_DIR (default: <OUT_DIR>/dist):
+#   - boot.img            (Android header v4: gzipped Image.gz + cmdline)
+#   - init_boot.img       (Android header v4: BusyBox + Dropbear initramfs)
+#   - vendor_boot.img     (Android header v4: Pro DTB + vendor ramdisk + bootconfig)
+#   - boot-standalone.img (Android header v2: Image.gz + initramfs + Pro DTB for fastboot boot)
+#   - dtbo-empty.img      (Empty DTBO table v0 for neutralizing dtbo_b)
+#   - SHA256SUMS          (Reproducible SHA-256 manifest)
+
+set -euo pipefail
+umask 022
+
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+WORK=${WORK:-$HOME/sm7635-build}
+OUT_DIR=${OUT_DIR:-$ROOT/out}
+DIST_DIR=${DIST_DIR:-}
+JOBS=${JOBS:-$(nproc 2>/dev/null || echo 8)}
+
+BUSYBOX_DEB=${BUSYBOX_DEB:-$WORK/busybox-static_1.37.0-7ubuntu1_arm64.deb}
+BUSYBOX_URL="https://ports.ubuntu.com/ubuntu-ports/pool/main/b/busybox/busybox-static_1.37.0-7ubuntu1_arm64.deb"
+BUSYBOX_SHA256="fcf50794faf920455895d7ef103d1c54b9ebf7f18d2e52982dbf3903b7769592"
+
+DROPBEAR_TARBALL=${DROPBEAR_TARBALL:-$WORK/dropbear-2026.94.tar.bz2}
+DROPBEAR_URL="https://matt.ucc.asn.au/dropbear/releases/dropbear-2026.94.tar.bz2"
+DROPBEAR_SHA256="e098034a843699200c8c977a991fff73159735bf795d5f72ef672c41a6b1ae81"
+
+PUBKEY=${PUBKEY:-}
+if [ -z "$PUBKEY" ]; then
+	if [ -f "$HOME/.ssh/id_ed25519.pub" ]; then
+		PUBKEY="$HOME/.ssh/id_ed25519.pub"
+	else
+		PUBKEY="$HOME/.ssh/id_rsa.pub"
+	fi
+fi
+
+DEFAULT_CMDLINE="earlycon=tty0 console=tty0 console=ttyGS0 ignore_loglevel loglevel=8 printk.time=1 clk_ignore_unused pd_ignore_unused panic=5"
+CMDLINE=${CMDLINE:-$DEFAULT_CMDLINE}
+VENDOR_CMDLINE=${VENDOR_CMDLINE:-"$DEFAULT_CMDLINE bootconfig"}
+
+# Stock A059P offsets from ~/phone-second-life-data/mb003/parts/{boot,init_boot,vendor_boot}_a.img
+BOOT_PAGE_SIZE=4096
+BOOT_BASE="0x00000000"
+BOOT_KERNEL_OFFSET="0x00008000"
+BOOT_RAMDISK_OFFSET="0x01000000"
+BOOT_TAGS_OFFSET="0x00000100"
+BOOT_DTB_OFFSET="0x01f00000"
+
+CLEAN_BUILD=0
+SKIP_KERNEL=0
+
+usage() {
+	cat <<EOF
+Usage: $(basename "$0") [OPTIONS]
+
+Options:
+  --clean                Remove OUT_DIR before building
+  --skip-kernel          Skip kernel/DTB build (repackage existing OUT_DIR outputs)
+  --out-dir PATH         Kbuild O= directory (default: $ROOT/out)
+  --dist-dir PATH        Artifact directory (default: <out-dir>/dist)
+  --pubkey PATH          SSH public key to bake (default: ~/.ssh/id_ed25519.pub)
+  --busybox-deb PATH     busybox-static arm64 .deb (default: $BUSYBOX_DEB)
+  --dropbear-tar PATH    dropbear source tarball (default: $DROPBEAR_TARBALL)
+  -j, --jobs N           Parallel build jobs (default: $JOBS)
+  -h, --help             Show this help
+EOF
+}
+
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		--clean) CLEAN_BUILD=1; shift ;;
+		--skip-kernel) SKIP_KERNEL=1; shift ;;
+		--out-dir) OUT_DIR="$2"; shift 2 ;;
+		--dist-dir) DIST_DIR="$2"; shift 2 ;;
+		--pubkey) PUBKEY="$2"; shift 2 ;;
+		--busybox-deb) BUSYBOX_DEB="$2"; shift 2 ;;
+		--dropbear-tar) DROPBEAR_TARBALL="$2"; shift 2 ;;
+		-j|--jobs) JOBS="$2"; shift 2 ;;
+		-h|--help) usage; exit 0 ;;
+		*) echo "error: unknown option: $1" >&2; usage >&2; exit 1 ;;
+	esac
+done
+
+[ -n "$DIST_DIR" ] || DIST_DIR="$OUT_DIR/dist"
+
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+need() { command -v "$1" >/dev/null 2>&1 || die "missing required host tool: $1"; }
+
+if ! command -v clang >/dev/null 2>&1 && [ -x /usr/lib/llvm-17/bin/clang ]; then
+	PATH="/usr/lib/llvm-17/bin:$PATH"
+	export PATH
+fi
+
+for tool in make clang ld.lld llvm-objcopy mkbootimg unpack_bootimg python3 cpio lz4 sha256sum dpkg-deb curl file fakeroot dtc tar aarch64-linux-gnu-gcc; do
+	need "$tool"
+done
+
+# Pin reproducibility environment
+export LC_ALL=C
+export TZ=UTC0
+export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1797072000}
+export KBUILD_BUILD_TIMESTAMP=${KBUILD_BUILD_TIMESTAMP:-"$(date -u -d "@$SOURCE_DATE_EPOCH" '+%a %b %d %H:%M:%S UTC %Y')"}
+export KBUILD_BUILD_VERSION=${KBUILD_BUILD_VERSION:-1}
+export KBUILD_BUILD_USER=${KBUILD_BUILD_USER:-omnipha}
+export KBUILD_BUILD_HOST=${KBUILD_BUILD_HOST:-sm7635}
+
+if [ "$CLEAN_BUILD" -eq 1 ]; then
+	rm -rf "$OUT_DIR"
+fi
+
+DTB_PRO="$OUT_DIR/arch/arm64/boot/dts/qcom/milos-nothing-asteroids-pro.dtb"
+DTB_AST="$OUT_DIR/arch/arm64/boot/dts/qcom/milos-nothing-asteroids.dtb"
+DTB_FP6="$OUT_DIR/arch/arm64/boot/dts/qcom/milos-fairphone-fp6.dtb"
+KERNEL_IMAGE_GZ="$OUT_DIR/arch/arm64/boot/Image.gz"
+
+if [ "$SKIP_KERNEL" -eq 0 ]; then
+	mkdir -p "$OUT_DIR"
+	if [ ! -f "$OUT_DIR/.config" ]; then
+		make -C "$ROOT" O="$OUT_DIR" ARCH=arm64 LLVM=1 omnipha_sm7635_defconfig
+	fi
+	make -C "$ROOT" -j "$JOBS" O="$OUT_DIR" ARCH=arm64 LLVM=1 \
+		Image.gz qcom/milos-nothing-asteroids-pro.dtb \
+		qcom/milos-nothing-asteroids.dtb qcom/milos-fairphone-fp6.dtb
+fi
+
+[ -s "$KERNEL_IMAGE_GZ" ] || die "missing built kernel: $KERNEL_IMAGE_GZ"
+[ -s "$DTB_PRO" ] || die "missing built DTB: $DTB_PRO"
+[ -s "$DTB_AST" ] || die "missing built DTB: $DTB_AST"
+[ -s "$DTB_FP6" ] || die "missing built DTB: $DTB_FP6"
+[ -f "$OUT_DIR/.config" ] || die "missing kernel config: $OUT_DIR/.config"
+
+for opt in CONFIG_USB_GADGET CONFIG_CONFIGFS_FS CONFIG_USB_CONFIGFS \
+	CONFIG_USB_CONFIGFS_ACM CONFIG_USB_F_ACM CONFIG_U_SERIAL_CONSOLE \
+	CONFIG_USB_CONFIGFS_NCM CONFIG_USB_F_NCM \
+	CONFIG_USB_CONFIGFS_ECM CONFIG_USB_F_ECM \
+	CONFIG_USB_DWC3 CONFIG_USB_DWC3_QCOM \
+	CONFIG_PHY_SNPS_EUSB2 CONFIG_PHY_QCOM_EUSB2_REPEATER \
+	CONFIG_DRM_SIMPLEDRM CONFIG_DRM_FBDEV_EMULATION \
+	CONFIG_VT CONFIG_VT_CONSOLE CONFIG_FRAMEBUFFER_CONSOLE \
+	CONFIG_FONT_TER16x32 CONFIG_PSTORE CONFIG_PSTORE_RAM \
+	CONFIG_PSTORE_CONSOLE CONFIG_NVMEM_REBOOT_MODE \
+	CONFIG_NVMEM_SPMI_SDAM CONFIG_DEVTMPFS CONFIG_DEVTMPFS_MOUNT \
+	CONFIG_RD_LZ4; do
+	grep -qx "${opt}=y" "$OUT_DIR/.config" || die "kernel .config missing ${opt}=y"
+done
+
+# Validate host SSH public key (never committed to git)
+[ -s "$PUBKEY" ] || die "missing SSH public key: $PUBKEY (pass --pubkey PATH)"
+python3 - "$PUBKEY" <<'PY'
+import base64
+import pathlib
+import sys
+
+line = pathlib.Path(sys.argv[1]).read_text().strip()
+fields = line.split()
+if len(fields) < 2 or fields[0] not in ("ssh-ed25519", "ssh-rsa"):
+    raise SystemExit(f"unsupported SSH public key type in {sys.argv[1]}")
+raw = base64.b64decode(fields[1], validate=True)
+if fields[0] == "ssh-ed25519" and (not raw.startswith(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20") or len(raw) != 51):
+    raise SystemExit("invalid ssh-ed25519 key payload")
+PY
+
+mkdir -p "$WORK" "$OUT_DIR/tools" "$DIST_DIR"
+
+# Fetch & verify busybox-static arm64
+if [ ! -f "$BUSYBOX_DEB" ]; then
+	echo "Downloading busybox-static arm64..."
+	curl -fL --retry 3 --retry-delay 2 -o "$BUSYBOX_DEB" "$BUSYBOX_URL"
+fi
+printf '%s  %s\n' "$BUSYBOX_SHA256" "$BUSYBOX_DEB" | sha256sum -c -
+
+# Build / cache static arm64 Dropbear
+DROPBEAR_CACHED="$WORK/dropbear-2026.94-aarch64-static"
+DROPBEAR_LICENSE_CACHED="$WORK/dropbear-2026.94-LICENSE"
+STAGE=$(mktemp -d "${TMPDIR:-/tmp}/sm7635-stage.XXXXXXXX")
+trap 'rm -rf "$STAGE"' EXIT
+
+if [ ! -x "$DROPBEAR_CACHED" ] || [ ! -f "$DROPBEAR_LICENSE_CACHED" ]; then
+	if [ ! -f "$DROPBEAR_TARBALL" ]; then
+		echo "Downloading dropbear 2026.94..."
+		curl -fL --retry 3 --retry-delay 2 -o "$DROPBEAR_TARBALL" "$DROPBEAR_URL"
+	fi
+	printf '%s  %s\n' "$DROPBEAR_SHA256" "$DROPBEAR_TARBALL" | sha256sum -c -
+
+	echo "Building static arm64 Dropbear..."
+	mkdir -p "$STAGE/db"
+	(
+		cd "$STAGE/db"
+		tar -xjf "$DROPBEAR_TARBALL" --strip-components=1
+		cat >localoptions.h <<'OPTIONS'
+#define DROPBEAR_SVR_PASSWORD_AUTH 0
+#define DROPBEAR_SVR_PAM_AUTH 0
+#define DROPBEAR_SVR_LOCALTCPFWD 0
+#define DROPBEAR_SVR_REMOTETCPFWD 0
+#define DROPBEAR_DSS 0
+#define DO_MOTD 0
+OPTIONS
+		CC=aarch64-linux-gnu-gcc ./configure --host=aarch64-linux-gnu \
+			--enable-static --disable-zlib --disable-syslog \
+			--disable-lastlog --disable-wtmp --disable-utmp \
+			--disable-pututline --disable-pututxline >/dev/null
+		make -j "$JOBS" PROGRAMS=dropbear >/dev/null
+	)
+	install -m 0755 "$STAGE/db/dropbear" "$DROPBEAR_CACHED"
+	install -m 0644 "$STAGE/db/LICENSE" "$DROPBEAR_LICENSE_CACHED"
+fi
+
+file "$DROPBEAR_CACHED" | grep -q 'ARM aarch64' || die "dropbear binary is not aarch64"
+file "$DROPBEAR_CACHED" | grep -qE 'statically linked|static-pie linked' || die "dropbear binary is not static"
+if command -v qemu-aarch64 >/dev/null 2>&1; then
+	qemu-aarch64 "$DROPBEAR_CACHED" -V 2>&1 | grep -q 'v2026.94' || die "dropbear qemu smoke test failed"
+fi
+
+# Build static arm64 restart2 helper
+RESTART2_SRC="$ROOT/scripts/sm7635-restart2.c"
+[ -f "$RESTART2_SRC" ] || die "missing $RESTART2_SRC"
+aarch64-linux-gnu-gcc -nostdlib -static -O2 -Wall -Wextra "$RESTART2_SRC" -o "$STAGE/restart2"
+file "$STAGE/restart2" | grep -q 'ARM aarch64' || die "restart2 is not aarch64"
+file "$STAGE/restart2" | grep -q 'statically linked' || die "restart2 is not static"
+
+# Assemble initramfs root
+INITRAMFS_SRC="$ROOT/Documentation/nothing-asteroids-pro/initramfs-init"
+GADGET_SRC="$ROOT/Documentation/nothing-asteroids-pro/gadget-setup.sh"
+REBOOT_FB_SRC="$ROOT/Documentation/nothing-asteroids-pro/reboot-fastboot"
+for f in "$INITRAMFS_SRC" "$GADGET_SRC" "$REBOOT_FB_SRC"; do
+	[ -f "$f" ] || die "missing source file: $f"
+done
+
+IROOT="$STAGE/initramfs_root"
+mkdir -p "$STAGE/pkg" "$IROOT/bin" "$IROOT/sbin" "$IROOT/dev/pts" \
+	"$IROOT/proc" "$IROOT/sys/kernel/config" "$IROOT/sys/fs/pstore" \
+	"$IROOT/run" "$IROOT/etc" "$IROOT/root/.ssh" "$IROOT/tmp" \
+	"$IROOT/var/run" "$IROOT/usr/share/doc/dropbear"
+chmod 0755 "$IROOT" "$IROOT/bin" "$IROOT/sbin" "$IROOT/dev" "$IROOT/dev/pts" \
+	"$IROOT/proc" "$IROOT/sys" "$IROOT/sys/kernel" "$IROOT/sys/kernel/config" \
+	"$IROOT/sys/fs" "$IROOT/sys/fs/pstore" "$IROOT/run" "$IROOT/etc" \
+	"$IROOT/var" "$IROOT/var/run" "$IROOT/usr" "$IROOT/usr/share" \
+	"$IROOT/usr/share/doc" "$IROOT/usr/share/doc/dropbear"
+chmod 0700 "$IROOT/root" "$IROOT/root/.ssh"
+chmod 1777 "$IROOT/tmp"
+
+dpkg-deb -x "$BUSYBOX_DEB" "$STAGE/pkg"
+BB="$STAGE/pkg/usr/bin/busybox"
+[ -f "$BB" ] || die "busybox binary missing in $BUSYBOX_DEB"
+file "$BB" | grep -q 'ARM aarch64' || die "busybox is not aarch64"
+file "$BB" | grep -q 'statically linked' || die "busybox is not static"
+install -m 0755 "$BB" "$IROOT/bin/busybox"
+
+for applet in sh ash ip ifconfig ping sleep mount umount mkdir mknod ln cp mv rm \
+	ls cat echo printf grep awk sed tr wc head tail uname hostname dmesg ps \
+	kill reboot poweroff sync touch chmod chown setsid cttyhack seq id env \
+	pwd find stat sha256sum dd df free uptime date clear reset stty getty login; do
+	ln -sf busybox "$IROOT/bin/$applet"
+done
+ln -sf ../bin/busybox "$IROOT/sbin/init"
+
+install -m 0755 "$DROPBEAR_CACHED" "$IROOT/bin/dropbear"
+install -m 0644 "$DROPBEAR_LICENSE_CACHED" "$IROOT/usr/share/doc/dropbear/LICENSE"
+install -m 0755 "$STAGE/restart2" "$IROOT/bin/restart2"
+install -m 0755 "$INITRAMFS_SRC" "$IROOT/init"
+install -m 0755 "$GADGET_SRC" "$IROOT/sbin/gadget-setup.sh"
+install -m 0755 "$REBOOT_FB_SRC" "$IROOT/sbin/reboot-bootloader"
+
+install -m 0600 "$PUBKEY" "$IROOT/root/.ssh/authorized_keys"
+
+build_cpio_lz4() {
+	local src_dir="$1"
+	local out_file="$2"
+	local create_devs="$3"
+
+	fakeroot -- sh -s "$src_dir" "$out_file" "$create_devs" "$SOURCE_DATE_EPOCH" <<'FAKEROOT_SH'
+set -eu
+src_dir="$1"
+out_file="$2"
+create_devs="$3"
+epoch="$4"
+
+if [ "$create_devs" = "1" ]; then
+	mknod -m 0622 "$src_dir/dev/console" c 5 1
+	mknod -m 0644 "$src_dir/dev/kmsg" c 1 11
+	mknod -m 0666 "$src_dir/dev/null" c 1 3
+	mknod -m 0666 "$src_dir/dev/zero" c 1 5
+	mknod -m 0666 "$src_dir/dev/ptmx" c 5 2
+	mknod -m 0666 "$src_dir/dev/tty" c 5 0
+	mknod -m 0620 "$src_dir/dev/tty0" c 4 0
+	mknod -m 0620 "$src_dir/dev/tty1" c 4 1
+fi
+
+find "$src_dir" -exec touch -h -d "@$epoch" {} +
+(
+	cd "$src_dir"
+	find . -mindepth 1 -print0 | LC_ALL=C sort -z | \
+		cpio --null --reproducible -o -H newc --owner=0:0 --quiet
+) | lz4 -l -9 -c > "$out_file"
+FAKEROOT_SH
+}
+
+build_cpio_lz4 "$IROOT" "$DIST_DIR/initramfs.cpio.lz4" 1
+
+# Minimal vendor ramdisk (initramfs in init_boot.img carries userspace)
+VROOT="$STAGE/vendor_ramdisk_root"
+mkdir -p "$VROOT/dev" "$VROOT/proc" "$VROOT/sys"
+chmod 0755 "$VROOT" "$VROOT/dev" "$VROOT/proc" "$VROOT/sys"
+build_cpio_lz4 "$VROOT" "$DIST_DIR/vendor_ramdisk.cpio.lz4" 0
+
+# Vendor bootconfig matching stock hardware parameters
+cat >"$STAGE/bootconfig.txt" <<'EOF'
+androidboot.hardware=qcom
+androidboot.usbcontroller=a600000.dwc3
+androidboot.console=0
+EOF
+
+cp "$KERNEL_IMAGE_GZ" "$DIST_DIR/Image.gz"
+cp "$DTB_PRO" "$DIST_DIR/milos-nothing-asteroids-pro.dtb"
+
+# Package Android Boot Image v4 set (boot.img, init_boot.img, vendor_boot.img)
+mkbootimg \
+	--header_version 4 \
+	--kernel "$DIST_DIR/Image.gz" \
+	--cmdline "$CMDLINE" \
+	--output "$DIST_DIR/boot.img"
+
+mkbootimg \
+	--header_version 4 \
+	--ramdisk "$DIST_DIR/initramfs.cpio.lz4" \
+	--output "$DIST_DIR/init_boot.img"
+
+mkbootimg \
+	--header_version 4 \
+	--pagesize "$BOOT_PAGE_SIZE" \
+	--base "$BOOT_BASE" \
+	--kernel_offset "$BOOT_KERNEL_OFFSET" \
+	--ramdisk_offset "$BOOT_RAMDISK_OFFSET" \
+	--tags_offset "$BOOT_TAGS_OFFSET" \
+	--dtb_offset "$BOOT_DTB_OFFSET" \
+	--dtb "$DIST_DIR/milos-nothing-asteroids-pro.dtb" \
+	--vendor_cmdline "$VENDOR_CMDLINE" \
+	--ramdisk_type platform \
+	--ramdisk_name "" \
+	--vendor_ramdisk_fragment "$DIST_DIR/vendor_ramdisk.cpio.lz4" \
+	--vendor_bootconfig "$STAGE/bootconfig.txt" \
+	--vendor_boot "$DIST_DIR/vendor_boot.img"
+
+# Standalone Header v2 image (kernel + ramdisk + DTB) for `fastboot boot` testing
+mkbootimg \
+	--header_version 2 \
+	--pagesize "$BOOT_PAGE_SIZE" \
+	--base "$BOOT_BASE" \
+	--kernel_offset "$BOOT_KERNEL_OFFSET" \
+	--ramdisk_offset "$BOOT_RAMDISK_OFFSET" \
+	--tags_offset "$BOOT_TAGS_OFFSET" \
+	--dtb_offset "$BOOT_DTB_OFFSET" \
+	--kernel "$DIST_DIR/Image.gz" \
+	--ramdisk "$DIST_DIR/initramfs.cpio.lz4" \
+	--dtb "$DIST_DIR/milos-nothing-asteroids-pro.dtb" \
+	--cmdline "$CMDLINE" \
+	--output "$DIST_DIR/boot-standalone.img"
+
+# Empty DTBO table v0 (4096 bytes, 0 entries) for neutralizing dtbo_b
+python3 - "$DIST_DIR/dtbo-empty.img" <<'PY'
+import pathlib, struct, sys
+hdr = struct.pack(">8I", 0xd7b7ab1e, 32, 32, 32, 0, 32, 4096, 0)
+pathlib.Path(sys.argv[1]).write_bytes(hdr.ljust(4096, b"\x00"))
+PY
+
+(
+	cd "$DIST_DIR"
+	sha256sum boot.img init_boot.img vendor_boot.img boot-standalone.img \
+		dtbo-empty.img Image.gz milos-nothing-asteroids-pro.dtb \
+		initramfs.cpio.lz4 vendor_ramdisk.cpio.lz4 > SHA256SUMS
+)
+
+echo ""
+echo "=== Built SM7635 boot images in $DIST_DIR ==="
+cat "$DIST_DIR/SHA256SUMS"

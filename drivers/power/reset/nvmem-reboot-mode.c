@@ -8,43 +8,62 @@
 #include <linux/kernel.h>
 #include <linux/of.h>
 #include <linux/nvmem-consumer.h>
+#include <linux/panic_notifier.h>
 #include <linux/platform_device.h>
 #include <linux/reboot-mode.h>
 #include <linux/slab.h>
 
+#define QCOM_REBOOT_REASON_BOOTLOADER	0x02
+
 struct nvmem_reboot_mode {
 	struct reboot_mode_driver reboot;
 	struct nvmem_cell *cell;
+	size_t cell_len;
+	u32 panic_magic;
+	struct notifier_block panic_nb;
 };
 
 static int nvmem_reboot_mode_write(struct reboot_mode_driver *reboot,
 				    unsigned int magic)
 {
 	struct nvmem_reboot_mode *nvmem_rbm;
-	size_t buf_len;
-	void *buf;
 	int ret;
 
 	nvmem_rbm = container_of(reboot, struct nvmem_reboot_mode, reboot);
 
-	buf = nvmem_cell_read(nvmem_rbm->cell, &buf_len);
-	if (IS_ERR(buf))
-		return PTR_ERR(buf);
-	kfree(buf);
-
-	if (buf_len > sizeof(magic))
-		return -EINVAL;
-
-	ret = nvmem_cell_write(nvmem_rbm->cell, &magic, buf_len);
+	ret = nvmem_cell_write(nvmem_rbm->cell, &magic, nvmem_rbm->cell_len);
 	if (ret < 0)
 		dev_err(reboot->dev, "update reboot mode bits failed\n");
 
 	return ret;
 }
 
+static int nvmem_reboot_mode_panic(struct notifier_block *nb,
+				   unsigned long event, void *ptr)
+{
+	struct nvmem_reboot_mode *nvmem_rbm =
+		container_of(nb, struct nvmem_reboot_mode, panic_nb);
+
+	if (nvmem_rbm->panic_magic)
+		nvmem_reboot_mode_write(&nvmem_rbm->reboot,
+					nvmem_rbm->panic_magic);
+
+	return NOTIFY_DONE;
+}
+
+static void nvmem_reboot_mode_panic_unreg(void *data)
+{
+	struct nvmem_reboot_mode *nvmem_rbm = data;
+
+	atomic_notifier_chain_unregister(&panic_notifier_list,
+					 &nvmem_rbm->panic_nb);
+}
+
 static int nvmem_reboot_mode_probe(struct platform_device *pdev)
 {
+	const char *cell_name;
 	int ret;
+	void *buf;
 	struct nvmem_reboot_mode *nvmem_rbm;
 
 	nvmem_rbm = devm_kzalloc(&pdev->dev, sizeof(*nvmem_rbm), GFP_KERNEL);
@@ -54,21 +73,50 @@ static int nvmem_reboot_mode_probe(struct platform_device *pdev)
 	nvmem_rbm->reboot.dev = &pdev->dev;
 	nvmem_rbm->reboot.write = nvmem_reboot_mode_write;
 
-	nvmem_rbm->cell = devm_nvmem_cell_get(&pdev->dev, "reboot-mode");
+	cell_name = device_get_match_data(&pdev->dev);
+	nvmem_rbm->cell = devm_nvmem_cell_get(&pdev->dev, cell_name);
 	if (IS_ERR(nvmem_rbm->cell)) {
 		return dev_err_probe(&pdev->dev, PTR_ERR(nvmem_rbm->cell),
-				     "failed to get the nvmem cell reboot-mode\n");
+				     "failed to get the nvmem cell %s\n",
+				     cell_name);
 	}
 
-	ret = devm_reboot_mode_register(&pdev->dev, &nvmem_rbm->reboot);
-	if (ret)
-		dev_err(&pdev->dev, "can't register reboot mode\n");
+	buf = nvmem_cell_read(nvmem_rbm->cell, &nvmem_rbm->cell_len);
+	if (IS_ERR(buf))
+		return PTR_ERR(buf);
+	kfree(buf);
 
-	return ret;
+	if (!nvmem_rbm->cell_len || nvmem_rbm->cell_len > sizeof(u32))
+		return -EINVAL;
+
+	if (of_property_read_u32(pdev->dev.of_node, "mode-bootloader",
+				 &nvmem_rbm->panic_magic) &&
+	    of_device_is_compatible(pdev->dev.of_node, "qcom,reboot-reason"))
+		nvmem_rbm->panic_magic = QCOM_REBOOT_REASON_BOOTLOADER;
+
+	ret = devm_reboot_mode_register(&pdev->dev, &nvmem_rbm->reboot);
+	if (ret) {
+		dev_err(&pdev->dev, "can't register reboot mode\n");
+		return ret;
+	}
+
+	if (nvmem_rbm->panic_magic) {
+		nvmem_rbm->panic_nb.notifier_call = nvmem_reboot_mode_panic;
+		atomic_notifier_chain_register(&panic_notifier_list,
+					       &nvmem_rbm->panic_nb);
+		ret = devm_add_action_or_reset(&pdev->dev,
+					       nvmem_reboot_mode_panic_unreg,
+					       nvmem_rbm);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
 }
 
 static const struct of_device_id nvmem_reboot_mode_of_match[] = {
-	{ .compatible = "nvmem-reboot-mode" },
+	{ .compatible = "nvmem-reboot-mode", .data = "reboot-mode" },
+	{ .compatible = "qcom,reboot-reason", .data = "restart_reason" },
 	{}
 };
 MODULE_DEVICE_TABLE(of, nvmem_reboot_mode_of_match);
