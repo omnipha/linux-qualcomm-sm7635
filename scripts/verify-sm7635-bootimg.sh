@@ -111,6 +111,20 @@ if signed_tail.exists():
     check("boot-signed-tail.img preserves AVB0 records and AVBf footer",
           st_bytes[13955072:13955076] == b"AVB0" and st_bytes[13971456:13971460] == b"AVB0" and st_bytes[-64:-60] == b"AVBf")
 
+vboot_swap = dist / "vendor_boot-dtb-swap.img"
+if vboot_swap.exists():
+    vs_out = tmp / "vboot_swap"
+    vs_info = subprocess.check_output(
+        ["unpack_bootimg", "--boot_img", str(vboot_swap), "--out", str(vs_out)],
+        text=True,
+    )
+    vs_bytes = vboot_swap.read_bytes()
+    check("vendor_boot-dtb-swap.img size == 100663296", len(vs_bytes) == 100663296)
+    check("vendor_boot-dtb-swap.img header version == 4", "vendor boot image header version: 4" in vs_info)
+    check("vendor_boot-dtb-swap.img dtb matches Pro DTB", (vs_out / "dtb").read_bytes() == dtb_pro)
+    check("vendor_boot-dtb-swap.img preserves AVB0 and AVBf tail",
+          vs_bytes[18255872:18255876] == b"AVB0" and vs_bytes[-64:-60] == b"AVBf")
+
 # Verify dtbo-empty.img header
 dtbo_bytes = (dist / "dtbo-empty.img").read_bytes()
 magic, total_sz, hdr_sz, entry_sz, entry_cnt, entries_off, page_sz, ver = struct.unpack(">8I", dtbo_bytes[:32])

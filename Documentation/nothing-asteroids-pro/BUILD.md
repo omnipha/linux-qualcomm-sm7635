@@ -29,7 +29,8 @@ Useful options:
 - `--skip-kernel`: repackage boot images from an existing `out/` kernel build.
 - `--pubkey PATH`: override the SSH public key baked into `initramfs.cpio.lz4`.
 - `--stock-boot PATH`: stock `boot_a/b` image (`.img` or `.img.xz`) used to preserve the stock AVB signed tail (`13,955,072..100,663,296`) in `boot-signed-tail.img`.
-- `--no-stock-tail`: skip generating `boot-signed-tail.img`.
+- `--stock-vendor-boot PATH`: stock `vendor_boot_a/b` image (`.img` or `.img.xz`) used to build `vendor_boot-dtb-swap.img` (preserving stock header, `vendor_ramdisk00`, `bootconfig`, and AVB tail `18,255,872..100,663,296`).
+- `--no-stock-tail`: skip generating signed-tail stock-envelope images.
 
 The script pins `SOURCE_DATE_EPOCH`, `KBUILD_BUILD_TIMESTAMP`, `LC_ALL=C`, `TZ=UTC0`, `cpio --reproducible --owner=0:0`, and `lz4 -l -9` so repeated runs against identical inputs produce identical SHA-256 checksums.
 
@@ -40,7 +41,8 @@ The script pins `SOURCE_DATE_EPOCH`, `KBUILD_BUILD_TIMESTAMP`, `LC_ALL=C`, `TZ=U
 | `boot.img` | v4 | Gzipped `Image.gz` + cmdline | `boot_b` (when unpadded) |
 | `boot-signed-tail.img` | v4 | `boot.img` padded to `13,955,072` B + stock AVB tail (`100,663,296` B) | `boot_b` (when stock reference present) |
 | `init_boot.img` | v4 | `initramfs.cpio.lz4` (BusyBox, Dropbear, `gadget-setup.sh`, `reboot-bootloader`) | `init_boot_b` |
-| `vendor_boot.img` | v4 | `milos-nothing-asteroids-pro.dtb` + `vendor_ramdisk.cpio.lz4` + `bootconfig` | `vendor_boot_b` |
+| `vendor_boot.img` | v4 | `milos-nothing-asteroids-pro.dtb` + `vendor_ramdisk.cpio.lz4` + `bootconfig` | `vendor_boot_b` (unpadded) |
+| `vendor_boot-dtb-swap.img` | v4 | Stock `vendor_boot_b` with only `dtb` swapped to Pro DTB + AVB tail (`100,663,296` B) | `vendor_boot_b` |
 | `boot-standalone.img` | v2 | `Image.gz` + `initramfs.cpio.lz4` + `milos-nothing-asteroids-pro.dtb` | `fastboot boot` test |
 | `dtbo-empty.img` | DTBO v0 | Empty 0-entry DTBO table (4096 B) | `dtbo_b` (unmatched) |
 | `dtbo-noop.img` | DTBO v0 | 1-entry matching no-op DTBO overlay (4096 B) | `dtbo_b` |

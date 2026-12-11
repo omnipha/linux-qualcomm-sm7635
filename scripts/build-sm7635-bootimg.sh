@@ -8,7 +8,8 @@
 #   - boot.img             (Android header v4: gzipped Image.gz + cmdline)
 #   - boot-signed-tail.img (optional 100 MiB boot.img preserving stock AVB tail)
 #   - init_boot.img        (Android header v4: BusyBox + Dropbear initramfs)
-#   - vendor_boot.img     (Android header v4: Pro DTB + vendor ramdisk + bootconfig)
+#   - vendor_boot.img          (Android header v4: Pro DTB + vendor ramdisk + bootconfig)
+#   - vendor_boot-dtb-swap.img (optional 100 MiB stock vendor_boot with only DTB swapped + AVB tail)
 #   - boot-standalone.img (Android header v2: Image.gz + initramfs + Pro DTB for fastboot boot)
 #   - dtbo-empty.img      (Empty DTBO table v0 for neutralizing dtbo_b)
 #   - SHA256SUMS          (Reproducible SHA-256 manifest)
@@ -54,6 +55,7 @@ BOOT_DTB_OFFSET="0x01f00000"
 CLEAN_BUILD=0
 SKIP_KERNEL=0
 STOCK_BOOT=${STOCK_BOOT:-}
+STOCK_VENDOR_BOOT=${STOCK_VENDOR_BOOT:-}
 NO_STOCK_TAIL=0
 
 if [ -z "$STOCK_BOOT" ]; then
@@ -63,6 +65,18 @@ if [ -z "$STOCK_BOOT" ]; then
 		"$HOME/github_repos/phone-second-life/devices/mb003/boot/stock-2026-10-19/boot_b.img.xz"; do
 		if [ -f "$cand" ]; then
 			STOCK_BOOT="$cand"
+			break
+		fi
+	done
+fi
+
+if [ -z "$STOCK_VENDOR_BOOT" ]; then
+	for cand in \
+		"$HOME/phone-second-life-data/mb003/parts/vendor_boot_b.img" \
+		"$HOME/phone-second-life-data/mb003/parts/vendor_boot_a.img" \
+		"$HOME/github_repos/phone-second-life/devices/mb003/boot/stock-2026-10-19/vendor_boot_b.img.xz"; do
+		if [ -f "$cand" ]; then
+			STOCK_VENDOR_BOOT="$cand"
 			break
 		fi
 	done
@@ -80,8 +94,9 @@ Options:
   --pubkey PATH          SSH public key to bake (default: ~/.ssh/id_ed25519.pub)
   --busybox-deb PATH     busybox-static arm64 .deb (default: $BUSYBOX_DEB)
   --dropbear-tar PATH    dropbear source tarball (default: $DROPBEAR_TARBALL)
-  --stock-boot PATH      Stock boot_a/b image (.img or .img.xz) for signed-tail boot-signed-tail.img
-  --no-stock-tail        Do not generate boot-signed-tail.img
+  --stock-boot PATH        Stock boot_a/b image (.img or .img.xz) for signed-tail boot-signed-tail.img
+  --stock-vendor-boot PATH Stock vendor_boot_a/b image (.img or .img.xz) for vendor_boot-dtb-swap.img
+  --no-stock-tail          Do not generate signed-tail stock-envelope images
   -j, --jobs N           Parallel build jobs (default: $JOBS)
   -h, --help             Show this help
 EOF
@@ -97,6 +112,7 @@ while [ "$#" -gt 0 ]; do
 		--busybox-deb) BUSYBOX_DEB="$2"; shift 2 ;;
 		--dropbear-tar) DROPBEAR_TARBALL="$2"; shift 2 ;;
 		--stock-boot) STOCK_BOOT="$2"; shift 2 ;;
+		--stock-vendor-boot) STOCK_VENDOR_BOOT="$2"; shift 2 ;;
 		--no-stock-tail) NO_STOCK_TAIL=1; shift ;;
 		-j|--jobs) JOBS="$2"; shift 2 ;;
 		-h|--help) usage; exit 0 ;;
@@ -452,9 +468,73 @@ PY
 	SIGNED_TAIL_OPT="boot-signed-tail.img"
 fi
 
+VBOOT_SWAP_OPT=""
+if [ "$NO_STOCK_TAIL" -eq 0 ] && [ -n "$STOCK_VENDOR_BOOT" ] && [ -f "$STOCK_VENDOR_BOOT" ]; then
+	python3 - "$STOCK_VENDOR_BOOT" "$DIST_DIR/milos-nothing-asteroids-pro.dtb" "$DIST_DIR/vendor_boot-dtb-swap.img" <<'PY'
+import lzma, pathlib, struct, sys
+
+stock_path = pathlib.Path(sys.argv[1])
+new_dtb = pathlib.Path(sys.argv[2]).read_bytes()
+out_path = pathlib.Path(sys.argv[3])
+
+stock = lzma.decompress(stock_path.read_bytes()) if stock_path.suffix == ".xz" else stock_path.read_bytes()
+
+PART_SIZE = 100663296
+VBMETA_OFF = 18255872
+HDR_FMT = "<8s5I2048sI16sIIQ4I"
+
+def align_up(n, p):
+    return ((n + p - 1) // p) * p
+
+def pad_page(b, p):
+    rem = len(b) % p
+    return b if rem == 0 else b + b"\x00" * (p - rem)
+
+if len(stock) != PART_SIZE:
+    raise SystemExit(f"stock vendor_boot size {len(stock)} != {PART_SIZE}")
+if stock[VBMETA_OFF:VBMETA_OFF+4] != b"AVB0" or stock[-64:-60] != b"AVBf":
+    raise SystemExit("stock vendor_boot missing expected AVB0/AVBf tail")
+
+fields = list(struct.unpack_from(HDR_FMT, stock, 0))
+magic, ver, psize, kaddr, raddr, rsz, cmdline, taddr, name, hsz, dtbsz, dtbaddr, vtab_sz, vtab_n, vtab_esz, bc_sz = fields
+if magic != b"VNDRBOOT" or ver != 4 or hsz != 2128:
+    raise SystemExit("unexpected stock vendor_boot header")
+
+hdr_span = align_up(hsz, psize)
+ramdisk_off = hdr_span
+ramdisk_span = align_up(rsz, psize)
+dtb_off = ramdisk_off + ramdisk_span
+dtb_span = align_up(dtbsz, psize)
+vtab_off = dtb_off + dtb_span
+vtab_span = align_up(vtab_sz, psize)
+bc_off = vtab_off + vtab_span
+
+ramdisk_bytes = stock[ramdisk_off:ramdisk_off + rsz]
+vtab_bytes = stock[vtab_off:vtab_off + vtab_sz]
+bc_bytes = stock[bc_off:bc_off + bc_sz]
+
+fields[10] = len(new_dtb)
+new_hdr = struct.pack(HDR_FMT, *fields)
+prefix = b"".join([
+    pad_page(new_hdr, psize),
+    pad_page(ramdisk_bytes, psize),
+    pad_page(new_dtb, psize),
+    pad_page(vtab_bytes, psize),
+    pad_page(bc_bytes, psize),
+])
+if len(prefix) > VBMETA_OFF:
+    raise SystemExit(f"rebuilt vendor_boot prefix ({len(prefix)} B) exceeds stock AVB0 offset {VBMETA_OFF}")
+
+out = prefix + bytes(VBMETA_OFF - len(prefix)) + stock[VBMETA_OFF:]
+assert len(out) == PART_SIZE
+out_path.write_bytes(out)
+PY
+	VBOOT_SWAP_OPT="vendor_boot-dtb-swap.img"
+fi
+
 (
 	cd "$DIST_DIR"
-	sha256sum boot.img $SIGNED_TAIL_OPT init_boot.img vendor_boot.img boot-standalone.img \
+	sha256sum boot.img $SIGNED_TAIL_OPT init_boot.img vendor_boot.img $VBOOT_SWAP_OPT boot-standalone.img \
 		dtbo-empty.img dtbo-noop.img Image.gz milos-nothing-asteroids-pro.dtb \
 		initramfs.cpio.lz4 vendor_ramdisk.cpio.lz4 > SHA256SUMS
 )
