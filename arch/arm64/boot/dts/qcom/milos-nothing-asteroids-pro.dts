@@ -53,6 +53,15 @@
 			reg = <0x0 0xe3940000 0x0 0x2b00000>;
 			no-map;
 		};
+
+		/*
+		 * Override inherited mem-type = <2> (cached) to <0> (write-combined)
+		 * while keeping the exact 0x200000 console + 0x200000 pmsg layout so
+		 * Slot A (6.1.84) reads console-ramoops-0 across warm panic resets.
+		 */
+		ramoops@81f20000 {
+			mem-type = <0>;
+		};
 	};
 };
 
