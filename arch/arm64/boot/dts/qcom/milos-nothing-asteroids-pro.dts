@@ -99,10 +99,6 @@
 	/delete-property/ remote-endpoint;
 };
 
-&pmic_glink_hs_in {
-	/delete-property/ remote-endpoint;
-};
-
 /*
  * Temporary/bring-up diagnostic: skip qcom_icc_rpmh_configure_qos() MMIO writes
  * while keeping all interconnect providers and BCM voters active.
