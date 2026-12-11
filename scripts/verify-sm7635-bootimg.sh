@@ -148,7 +148,16 @@ if dtbo_swap.exists():
     ds_bytes = dtbo_swap.read_bytes()
     d_magic, d_total, d_hdr, d_esz, d_cnt, d_eoff, d_psz, d_ver = struct.unpack(">8I", ds_bytes[:32])
     s65_sz, s65_off = struct.unpack(">2I", ds_bytes[d_eoff + 65 * d_esz:d_eoff + 65 * d_esz + 8])
-    ds_ok = (len(ds_bytes) == 25165824 and d_magic == 0xd7b7ab1e and d_cnt == 76
+    cur_off = d_eoff + d_cnt * d_esz
+    contig_ok = (d_total <= 20037632)
+    for idx in range(d_cnt):
+        esz_i, eoff_i = struct.unpack(">2I", ds_bytes[d_eoff + idx * d_esz:d_eoff + idx * d_esz + 8])
+        if eoff_i != cur_off:
+            contig_ok = False
+            break
+        cur_off += esz_i
+    contig_ok = contig_ok and (cur_off == d_total)
+    ds_ok = (len(ds_bytes) == 25165824 and d_magic == 0xd7b7ab1e and d_cnt == 76 and contig_ok
              and ds_bytes[20037632:20037636] == b"AVB0" and ds_bytes[-64:-60] == b"AVBf")
     if ds_ok:
         (tmp / "swap65.dtbo").write_bytes(ds_bytes[s65_off:s65_off + s65_sz])

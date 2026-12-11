@@ -422,7 +422,6 @@ PY
 # Single-entry matching no-op DTBO (matching A059P board/msm/oem/pmic IDs)
 cat >"$STAGE/noop-dtbo.dts" <<'EOF'
 /dts-v1/;
-/plugin/;
 
 / {
 	qcom,pmic-id-size = <0x08>;
@@ -438,6 +437,9 @@ cat >"$STAGE/noop-dtbo.dts" <<'EOF'
 
 		__overlay__ {
 		};
+	};
+
+	__fixups__ {
 	};
 };
 EOF
@@ -575,13 +577,29 @@ magic, total_sz, hdr_sz, entry_sz, entry_cnt, entries_off, page_sz, ver = struct
 if magic != 0xd7b7ab1e or entry_cnt <= ENTRY_IDX or entry_sz != 32:
     raise SystemExit("unexpected stock dtbo header")
 
-ent_off = entries_off + ENTRY_IDX * entry_sz
-old_sz, dt_off, dt_id, dt_rev, c0, c1, c2, c3 = struct.unpack_from(">8I", stock, ent_off)
-if len(noop_blob) > old_sz:
-    raise SystemExit(f"noop.dtbo ({len(noop_blob)} B) exceeds slot 65 size ({old_sz} B)")
+blobs = []
+metas = []
+for idx in range(entry_cnt):
+    ent_off = entries_off + idx * entry_sz
+    old_sz, dt_off, dt_id, dt_rev, c0, c1, c2, c3 = struct.unpack_from(">8I", stock, ent_off)
+    if idx == ENTRY_IDX and len(noop_blob) > old_sz:
+        raise SystemExit(f"noop.dtbo ({len(noop_blob)} B) exceeds slot 65 size ({old_sz} B)")
+    metas.append((dt_id, dt_rev, c0, c1, c2, c3))
+    blobs.append(noop_blob if idx == ENTRY_IDX else bytes(stock[dt_off:dt_off + old_sz]))
 
-struct.pack_into(">I", stock, ent_off, len(noop_blob))
-stock[dt_off:dt_off + old_sz] = noop_blob + bytes(old_sz - len(noop_blob))
+cur = entries_off + entry_cnt * entry_sz
+for idx in range(entry_cnt):
+    blob = blobs[idx]
+    ent_off = entries_off + idx * entry_sz
+    dt_id, dt_rev, c0, c1, c2, c3 = metas[idx]
+    struct.pack_into(">8I", stock, ent_off, len(blob), cur, dt_id, dt_rev, c0, c1, c2, c3)
+    stock[cur:cur + len(blob)] = blob
+    cur += len(blob)
+
+if cur > VBMETA_OFF:
+    raise SystemExit(f"repacked dtbo total_size ({cur}) exceeds AVB0 offset {VBMETA_OFF}")
+stock[cur:VBMETA_OFF] = b"\x00" * (VBMETA_OFF - cur)
+struct.pack_into(">I", stock, 4, cur)
 out_path.write_bytes(bytes(stock))
 PY
 	DTBO_SWAP_OPT="dtbo-swap-65.img"
