@@ -43,7 +43,8 @@ The script pins `SOURCE_DATE_EPOCH`, `KBUILD_BUILD_TIMESTAMP`, `LC_ALL=C`, `TZ=U
 | `boot-signed-tail.img` | v4 | `boot.img` padded to `13,955,072` B + stock AVB tail (`100,663,296` B) | `boot_b` (when stock reference present) |
 | `init_boot.img` | v4 | `initramfs.cpio.lz4` (BusyBox, Dropbear, `gadget-setup.sh`, `reboot-bootloader`) | `init_boot_b` |
 | `vendor_boot.img` | v4 | `milos-nothing-asteroids-pro.dtb` + `vendor_ramdisk.cpio.lz4` + `bootconfig` | `vendor_boot_b` (unpadded) |
-| `vendor_boot-dtb-swap.img` | v4 | Stock `vendor_boot_b` with only `dtb` swapped to Pro DTB + AVB tail (`100,663,296` B) | `vendor_boot_b` |
+| `vendor_boot-dtb-swap.img` | v4 | Stock `vendor_boot_b` with only `dtb` swapped to Pro DTB + AVB tail (`100,663,296` B) | Diagnostic only |
+| `vendor_boot-hybrid.img` | v4 | Stock `vendor_boot_b` patching Volcano DTB #9 in-place via [`scripts/sm7635_hybrid_dtb.py`](../../scripts/sm7635_hybrid_dtb.py) + AVB tail (`100,663,296` B) | `vendor_boot_b` |
 | `boot-standalone.img` | v2 | `Image.gz` + `initramfs.cpio.lz4` + `milos-nothing-asteroids-pro.dtb` | `fastboot boot` test |
 | `dtbo-empty.img` | DTBO v0 | Empty 0-entry DTBO table (4096 B) | `dtbo_b` (unmatched) |
 | `dtbo-noop.img` | DTBO v0 | 1-entry matching no-op DTBO overlay (4096 B) | `dtbo_b` |
@@ -67,7 +68,7 @@ Never write `xbl*`, `abl`, `devcfg`, `modem*`, `persist`, `vbmeta*`, or `super`,
 ## 5. Default Cmdline & Autonomous Recovery Timers
 
 - **Default boot cmdline (`CMDLINE` override in `scripts/build-sm7635-bootimg.sh`):**
-  `earlycon=tty0 console=tty0 console=ttyGS0 ignore_loglevel loglevel=8 printk.time=1 clk_ignore_unused pd_ignore_unused oops=panic panic=60 sm7635_watchdog=600` (`VENDOR_CMDLINE` appends `bootconfig`; `vendor_boot-dtb-swap.img` strips stock `nosoftlockup` so softlockup-panic stays armed).
+  `earlycon=tty0 console=tty0 console=ttyGS0 ignore_loglevel loglevel=8 printk.time=1 clk_ignore_unused pd_ignore_unused oops=panic panic=60 sm7635_watchdog=600 panic_on_no_udc=1 initcall_blacklist=qnoc_driver_init maxcpus=1` (`VENDOR_CMDLINE` appends `bootconfig`; `vendor_boot-hybrid.img` and `vendor_boot-dtb-swap.img` strip stock `nosoftlockup` so softlockup-panic stays armed).
 - **USB gadget wait (`gadget-setup.sh`):** `UDC_TIMEOUT_S` defaults to `25` s (override via env var).
 - **Initramfs watchdog (`initramfs-init`):** defaults to `600` s (`sm7635_watchdog=<seconds>` or `reboot_bootloader_after=<seconds>`, `0` disables); writes `0x02` (`bootloader`) via `/sbin/reboot-bootloader` unless `/run/keep` exists.
 - **No-UDC failure path:** logs `devices_deferred` and filtered `dmesg` to `/dev/kmsg` and `/dev/tty0`; if `panic_on_no_udc=1` is passed on cmdline, invokes `sysrq-c` directly so `panic=<N>` controls the hold duration, otherwise sleeps `15` s and invokes `/sbin/reboot-bootloader 2`.

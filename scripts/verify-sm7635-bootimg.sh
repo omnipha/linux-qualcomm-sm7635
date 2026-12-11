@@ -126,6 +126,48 @@ if vboot_swap.exists():
     check("vendor_boot-dtb-swap.img preserves AVB0 and AVBf tail",
           vs_bytes[18255872:18255876] == b"AVB0" and vs_bytes[-64:-60] == b"AVBf")
 
+vboot_hybrid = dist / "vendor_boot-hybrid.img"
+if vboot_hybrid.exists():
+    vh_out = tmp / "vboot_hybrid"
+    vh_info = subprocess.check_output(
+        ["unpack_bootimg", "--boot_img", str(vboot_hybrid), "--out", str(vh_out)],
+        text=True,
+    )
+    vh_bytes = vboot_hybrid.read_bytes()
+    check("vendor_boot-hybrid.img size == 100663296", len(vh_bytes) == 100663296)
+    check("vendor_boot-hybrid.img header version == 4", "vendor boot image header version: 4" in vh_info)
+    check("vendor_boot-hybrid.img strips nosoftlockup from vendor cmdline", "nosoftlockup" not in vh_info)
+    check("vendor_boot-hybrid.img preserves AVB0 and AVBf tail",
+          vh_bytes[18255872:18255876] == b"AVB0" and vh_bytes[-64:-60] == b"AVBf")
+    dtb_bundle = (vh_out / "dtb").read_bytes()
+    pos, fdt_parts = 0, []
+    while pos < len(dtb_bundle):
+        mgc, tsz = struct.unpack_from(">II", dtb_bundle, pos)
+        if mgc != 0xd00dfeed or tsz < 40 or pos + tsz > len(dtb_bundle):
+            break
+        fdt_parts.append(dtb_bundle[pos:pos + tsz])
+        pos += tsz
+    check("vendor_boot-hybrid.img contains 20 valid DTBs", len(fdt_parts) == 20 and pos == len(dtb_bundle))
+    if len(fdt_parts) > 9:
+        (tmp / "hybrid9.dtb").write_bytes(fdt_parts[9])
+        hy_dts = subprocess.check_output(
+            ["dtc", "-q", "-I", "dtb", "-O", "dts", str(tmp / "hybrid9.dtb")],
+            text=True,
+        )
+        for marker in [
+            '"simple-framebuffer"',
+            "cont-splash@e3940000",
+            "mem-type = <0x01>;",
+            '"qcom,milos-rpmh-clk"',
+            '"qcom,milos-gcc"',
+            '"qcom,milos-smmu-500"',
+            '"qcom,pmiv0104-eusb2-repeater"',
+            "reg = <0x07 0x00>;",
+            '"qcom,milos-dwc3"',
+            "mode-bootloader = <0x02>;",
+        ]:
+            check(f"vendor_boot-hybrid.img DTB #9 contains {marker}", marker in hy_dts)
+
 # Verify dtbo-empty.img header
 dtbo_bytes = (dist / "dtbo-empty.img").read_bytes()
 magic, total_sz, hdr_sz, entry_sz, entry_cnt, entries_off, page_sz, ver = struct.unpack(">8I", dtbo_bytes[:32])

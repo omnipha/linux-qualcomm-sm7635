@@ -1,0 +1,566 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""
+Patch stock SM7635/Volcano vendor_boot DTB #9 ("Qualcomm Technologies, Inc.
+Volcano SoC") in-place into a hybrid Linux 7.3 DTB for Nothing Phone (3a) Pro
+(A059P / mb003) and repack stock vendor_boot preserving its ramdisk, vendor
+bootconfig, and AVB tail.
+
+Adapted from the in-place hybrid DTB workflow in linux-qualcomm-sm8450
+(tools/gt2pro_hybrid_dtb.py) so ABL's DTB loader accepts the 20-DTB bundle
+without triggering the standalone-DTB +14-15 s reset.
+"""
+
+from __future__ import annotations
+
+import argparse
+import lzma
+import pathlib
+import re
+import struct
+import subprocess
+import tempfile
+
+STOCK_PART_SIZE = 100663296
+STOCK_VBMETA_OFF = 18255872
+VNDRBOOT_HDR_FMT = "<8s5I2048sI16sIIQ4I"
+VOLCANO_DTB_IDX = 9
+EXPECTED_MODEL = 'model = "Qualcomm Technologies, Inc. Volcano SoC";'
+
+
+def align_up(value: int, align: int) -> int:
+    return ((value + align - 1) // align) * align
+
+
+def pad_page(blob: bytes, page_size: int) -> bytes:
+    rem = len(blob) % page_size
+    return blob if rem == 0 else blob + b"\x00" * (page_size - rem)
+
+
+def split_dtb_bundle(dtb_bin: bytes) -> list[bytes]:
+    parts: list[bytes] = []
+    pos = 0
+    while pos < len(dtb_bin):
+        if pos + 8 > len(dtb_bin):
+            raise SystemExit(f"truncated FDT header at offset {pos}")
+        magic, totalsize = struct.unpack_from(">II", dtb_bin, pos)
+        if magic != 0xd00dfeed or totalsize < 40 or pos + totalsize > len(dtb_bin):
+            raise SystemExit(f"invalid FDT entry at offset {pos}: magic={magic:#x} size={totalsize}")
+        parts.append(dtb_bin[pos:pos + totalsize])
+        pos += totalsize
+    return parts
+
+
+def find_node_block(dts: str, node_header_re: str) -> tuple[int, int]:
+    """Return (start, end_exclusive) character span of a top-level or nested node block."""
+    match = re.search(node_header_re, dts, flags=re.M)
+    if not match:
+        raise SystemExit(f"node not found matching {node_header_re!r}")
+    start = match.start()
+    brace_open = dts.find("{", match.start())
+    depth = 0
+    i = brace_open
+    in_str = False
+    while i < len(dts):
+        ch = dts[i]
+        if ch == '"' and (i == 0 or dts[i - 1] != "\\"):
+            in_str = not in_str
+        elif not in_str:
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    semi = dts.find(";", i)
+                    if semi == -1:
+                        raise SystemExit(f"missing ';' after node closing brace near offset {i}")
+                    return start, semi + 1
+        i += 1
+    raise SystemExit(f"unterminated node matching {node_header_re!r}")
+
+
+def replace_node_block(dts: str, node_header_re: str, new_block: str) -> str:
+    start, end = find_node_block(dts, node_header_re)
+    return dts[:start] + new_block + dts[end:]
+
+
+def get_phandle(dts: str, node_header_re: str) -> str:
+    start, end = find_node_block(dts, node_header_re)
+    block = dts[start:end]
+    m = re.search(r'^\t+phandle = <(0x[0-9a-fA-F]+)>;$', block, flags=re.M)
+    if not m:
+        raise SystemExit(f"phandle missing in node matching {node_header_re!r}")
+    return m.group(1)
+
+
+def get_direct_prop(dts: str, node_header_re: str, prop: str) -> str:
+    start, end = find_node_block(dts, node_header_re)
+    block = dts[start:end]
+    m = re.search(rf'^\t+{re.escape(prop)} = <([^>]+)>;$', block, flags=re.M)
+    if not m:
+        raise SystemExit(f"property {prop!r} missing in node matching {node_header_re!r}")
+    return m.group(1)
+
+
+def next_phandles(dts: str, count: int) -> list[str]:
+    used = {int(h, 16) for h in re.findall(r'\bphandle = <(0x[0-9a-fA-F]+)>;', dts)}
+    base = max(used) + 1
+    return [f"0x{base + idx:x}" for idx in range(count)]
+
+
+def patch_chosen_and_reserved(dts: str) -> str:
+    # /chosen: configure simple-framebuffer over ABL continuous splash at 0xe3940000
+    bootargs_m = re.search(r'(?m)^\t\tbootargs = "[^"]+";\n', dts)
+    if not bootargs_m:
+        raise SystemExit("missing bootargs in /chosen")
+    chosen_ph = get_phandle(dts, r'^\tchosen \{$')
+    chosen_new = f"""\tchosen {{
+\t\t#address-cells = <0x02>;
+\t\t#size-cells = <0x02>;
+\t\tranges;
+{bootargs_m.group(0)}\t\tstdout-path = "framebuffer0";
+\t\tphandle = <{chosen_ph}>;
+
+\t\tframebuffer@e3940000 {{
+\t\t\tcompatible = "simple-framebuffer";
+\t\t\treg = <0x00 0xe3940000 0x00 0x2b00000>;
+\t\t\twidth = <0x438>;
+\t\t\theight = <0x958>;
+\t\t\tstride = <0x10e0>;
+\t\t\tformat = "a8r8g8b8";
+\t\t}};
+\t}};"""
+    dts = replace_node_block(dts, r'^\tchosen \{$', chosen_new)
+
+    # /reserved-memory: fixed uncached ramoops (mem-type = <1>) + nomap cont-splash
+    ramoops_ph = get_phandle(dts, r'^\t\tramoops_region \{$')
+    ramoops_new = f"""\t\tramoops_region {{
+\t\t\tcompatible = "ramoops";
+\t\t\treg = <0x00 0x81f20000 0x00 0x400000>;
+\t\t\tconsole-size = <0x200000>;
+\t\t\tpmsg-size = <0x200000>;
+\t\t\tmem-type = <0x01>;
+\t\t\tphandle = <{ramoops_ph}>;
+\t\t}};
+
+\t\tcont-splash@e3940000 {{
+\t\t\treg = <0x00 0xe3940000 0x00 0x2b00000>;
+\t\t\tno-map;
+\t\t}};"""
+    dts = replace_node_block(dts, r'^\t\tramoops_region \{$', ramoops_new)
+
+    # /aliases: add framebuffer0 alias for stdout-path
+    dts, n = re.subn(
+        r'(\taliases \{\n)',
+        r'\1\t\tframebuffer0 = "/chosen/framebuffer@e3940000";\n',
+        dts,
+        count=1,
+    )
+    if n != 1:
+        raise SystemExit("failed to insert framebuffer0 in /aliases")
+    return dts
+
+
+def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
+    # Extract existing clock/regulator/reset/interrupt phandles before mutating nodes
+    xo_board_ph = get_phandle(dts, r'^\t\t\txo_board \{$')
+    pdc_ph = get_phandle(dts, r'^\t\tinterrupt-controller@b220000 \{$')
+    rsc_ph = get_phandle(dts, r'^\t\trsc@17a00000 \{$')
+    bcm_ph = get_phandle(dts, r'^\t\t\t\tbcm_voter \{$')
+    rpmhcc_ph = get_phandle(dts, r'^\t\t\t\tclock-controller \{$')
+    l2b_ph = get_phandle(dts, r'^\t\t\t\t\tregulator-pm7550-l2 \{$')
+    l3b_ph = get_phandle(dts, r'^\t\t\t\t\tregulator-pm7550-l3 \{$')
+    l4b_ph = get_phandle(dts, r'^\t\t\t\t\tregulator-pm7550-l4 \{$')
+
+    gcc_ph = get_phandle(dts, r'^\t\tclock-controller@100000 \{$')
+    gcc_clocks = get_direct_prop(dts, r'^\t\tclock-controller@100000 \{$', "clocks").split()
+    # Stock: <rpmhcc 0x00 pcie0 pcie1 sleep_clk ufs_rx0 ufs_rx1 ufs_tx0 usb3_pipe>
+    # Mainline qcom,milos-gcc order: xo, sleep_clk, pcie0, pcie1, ufs_rx0, ufs_rx1, ufs_tx0, usb3_pipe
+    if len(gcc_clocks) != 9 or gcc_clocks[0] != rpmhcc_ph or gcc_clocks[1] != "0x00":
+        raise SystemExit(f"unexpected clock-controller@100000 clocks: {gcc_clocks}")
+    xo_ref = f"{gcc_clocks[0]} {gcc_clocks[1]}"
+    pcie0, pcie1, sleep_clk, ufs_rx0, ufs_rx1, ufs_tx0, usb3_pipe = gcc_clocks[2:]
+    gcc_prot = get_direct_prop(dts, r'^\t\tclock-controller@100000 \{$', "protected-clocks")
+
+    smmu_ph = get_phandle(dts, r'^\t\tapps-smmu@15000000 \{$')
+    smmu_irqs = get_direct_prop(dts, r'^\t\tapps-smmu@15000000 \{$', "interrupts")
+
+    repeater_ph = get_phandle(dts, r'^\t\t\t\teusb2-repeater@fd00 \{$')
+    hsphy_ph = get_phandle(dts, r'^\t\thsphy@88e3000 \{$')
+    ssusb_ph = get_phandle(dts, r'^\t\tssusb@a600000 \{$')
+
+    (
+        ph_vph,
+        ph_rpmhpd,
+        ph_opp_tbl,
+        ph_opp_256,
+        ph_s1b,
+        ph_s2b,
+        ph_s3b,
+        ph_bob,
+        ph_l7b,
+        ph_l17b,
+    ) = next_phandles(dts, 10)
+
+    # Root fixed supply vph_pwr for RPMh regulators
+    vph_node = f"""\tregulator-vph-pwr {{
+\t\tcompatible = "regulator-fixed";
+\t\tregulator-name = "vph_pwr";
+\t\tregulator-min-microvolt = <0x387520>;
+\t\tregulator-max-microvolt = <0x387520>;
+\t\tregulator-always-on;
+\t\tregulator-boot-on;
+\t\tphandle = <{ph_vph}>;
+\t}};
+
+\tsoc {{"""
+    dts, n = re.subn(r'^\tsoc \{$', vph_node, dts, count=1, flags=re.M)
+    if n != 1:
+        raise SystemExit("failed to insert regulator-vph-pwr")
+
+    # Mainline apps_rsc (flat 8-cell qcom,tcs-config, no cluster-pd dependency)
+    rsc_new = f"""\t\trsc@17a00000 {{
+\t\t\tlabel = "apps_rsc";
+\t\t\tcompatible = "qcom,rpmh-rsc";
+\t\t\treg = <0x17a00000 0x10000 0x17a10000 0x10000 0x17a20000 0x10000>;
+\t\t\treg-names = "drv-0", "drv-1", "drv-2";
+\t\t\tinterrupts = <0x00 0x03 0x04 0x00 0x04 0x04 0x00 0x05 0x04>;
+\t\t\tqcom,drv-id = <0x02>;
+\t\t\tqcom,tcs-offset = <0xd00>;
+\t\t\tqcom,tcs-config = <0x02 0x03 0x00 0x02 0x01 0x02 0x03 0x00>;
+\t\t\tphandle = <{rsc_ph}>;
+
+\t\t\tbcm-voter {{
+\t\t\t\tcompatible = "qcom,bcm-voter";
+\t\t\t\tphandle = <{bcm_ph}>;
+\t\t\t}};
+
+\t\t\tclock-controller {{
+\t\t\t\tcompatible = "qcom,milos-rpmh-clk";
+\t\t\t\tclocks = <{xo_board_ph}>;
+\t\t\t\tclock-names = "xo";
+\t\t\t\t#clock-cells = <0x01>;
+\t\t\t\tphandle = <{rpmhcc_ph}>;
+\t\t\t}};
+
+\t\t\tpower-controller {{
+\t\t\t\tcompatible = "qcom,milos-rpmhpd";
+\t\t\t\t#power-domain-cells = <0x01>;
+\t\t\t\toperating-points-v2 = <{ph_opp_tbl}>;
+\t\t\t\tphandle = <{ph_rpmhpd}>;
+
+\t\t\t\topp-table {{
+\t\t\t\t\tcompatible = "operating-points-v2";
+\t\t\t\t\tphandle = <{ph_opp_tbl}>;
+
+\t\t\t\t\topp-16 {{ opp-level = <0x10>; }};
+\t\t\t\t\topp-56 {{ opp-level = <0x38>; }};
+\t\t\t\t\topp-64 {{ opp-level = <0x40>; }};
+\t\t\t\t\topp-128 {{ opp-level = <0x80>; }};
+\t\t\t\t\topp-192 {{ opp-level = <0xc0>; }};
+\t\t\t\t\topp-256 {{
+\t\t\t\t\t\topp-level = <0x100>;
+\t\t\t\t\t\tphandle = <{ph_opp_256}>;
+\t\t\t\t\t}};
+\t\t\t\t\topp-320 {{ opp-level = <0x140>; }};
+\t\t\t\t\topp-384 {{ opp-level = <0x180>; }};
+\t\t\t\t\topp-416 {{ opp-level = <0x1a0>; }};
+\t\t\t\t}};
+\t\t\t}};
+
+\t\t\tregulators-0 {{
+\t\t\t\tcompatible = "qcom,pm7550-rpmh-regulators";
+\t\t\t\tvdd-l1-supply = <{ph_s1b}>;
+\t\t\t\tvdd-l2-l3-supply = <{ph_s3b}>;
+\t\t\t\tvdd-l4-l5-supply = <{ph_s2b}>;
+\t\t\t\tvdd-l7-supply = <{ph_s1b}>;
+\t\t\t\tvdd-l8-supply = <{ph_s1b}>;
+\t\t\t\tvdd-l9-l10-supply = <{ph_s1b}>;
+\t\t\t\tvdd-l11-supply = <{ph_s1b}>;
+\t\t\t\tvdd-l12-l14-supply = <{ph_bob}>;
+\t\t\t\tvdd-l13-l16-supply = <{ph_bob}>;
+\t\t\t\tvdd-l15-l17-l18-l19-l20-l21-l22-l23-supply = <{ph_bob}>;
+\t\t\t\tvdd-s1-supply = <{ph_vph}>;
+\t\t\t\tvdd-s2-supply = <{ph_vph}>;
+\t\t\t\tvdd-s3-supply = <{ph_vph}>;
+\t\t\t\tvdd-s4-supply = <{ph_vph}>;
+\t\t\t\tvdd-s5-supply = <{ph_vph}>;
+\t\t\t\tvdd-s6-supply = <{ph_vph}>;
+\t\t\t\tvdd-bob-supply = <{ph_vph}>;
+\t\t\t\tqcom,pmic-id = "b";
+
+\t\t\t\tsmps1 {{
+\t\t\t\t\tregulator-name = "vreg_s1b";
+\t\t\t\t\tregulator-min-microvolt = <0x1b7740>;
+\t\t\t\t\tregulator-max-microvolt = <0x1fbd00>;
+\t\t\t\t\tregulator-initial-mode = <0x03>;
+\t\t\t\t\tphandle = <{ph_s1b}>;
+\t\t\t\t}};
+
+\t\t\t\tsmps2 {{
+\t\t\t\t\tregulator-name = "vreg_s2b";
+\t\t\t\t\tregulator-min-microvolt = <0x132a40>;
+\t\t\t\t\tregulator-max-microvolt = <0x157c00>;
+\t\t\t\t\tregulator-initial-mode = <0x03>;
+\t\t\t\t\tphandle = <{ph_s2b}>;
+\t\t\t\t}};
+
+\t\t\t\tsmps3 {{
+\t\t\t\t\tregulator-name = "vreg_s3b";
+\t\t\t\t\tregulator-min-microvolt = <0xd6d80>;
+\t\t\t\t\tregulator-max-microvolt = <0xfde80>;
+\t\t\t\t\tregulator-initial-mode = <0x03>;
+\t\t\t\t\tphandle = <{ph_s3b}>;
+\t\t\t\t}};
+
+\t\t\t\tldo2 {{
+\t\t\t\t\tregulator-name = "vreg_l2b";
+\t\t\t\t\tregulator-min-microvolt = <0xd6d80>;
+\t\t\t\t\tregulator-max-microvolt = <0xdea80>;
+\t\t\t\t\tregulator-initial-mode = <0x03>;
+\t\t\t\t\tphandle = <{l2b_ph}>;
+\t\t\t\t}};
+
+\t\t\t\tldo3 {{
+\t\t\t\t\tregulator-name = "vreg_l3b";
+\t\t\t\t\tregulator-min-microvolt = <0xd6d80>;
+\t\t\t\t\tregulator-max-microvolt = <0xdea80>;
+\t\t\t\t\tregulator-initial-mode = <0x03>;
+\t\t\t\t\tphandle = <{l3b_ph}>;
+\t\t\t\t}};
+
+\t\t\t\tldo4 {{
+\t\t\t\t\tregulator-name = "vreg_l4b";
+\t\t\t\t\tregulator-min-microvolt = <0x124f80>;
+\t\t\t\t\tregulator-max-microvolt = <0x124f80>;
+\t\t\t\t\tregulator-initial-mode = <0x03>;
+\t\t\t\t\tphandle = <{l4b_ph}>;
+\t\t\t\t}};
+
+\t\t\t\tbob {{
+\t\t\t\t\tregulator-name = "vreg_bob";
+\t\t\t\t\tregulator-min-microvolt = <0x2de600>;
+\t\t\t\t\tregulator-max-microvolt = <0x3c6cc0>;
+\t\t\t\t\tregulator-initial-mode = <0x03>;
+\t\t\t\t\tphandle = <{ph_bob}>;
+\t\t\t\t}};
+
+\t\t\t\tldo7 {{
+\t\t\t\t\tregulator-name = "vreg_l7b";
+\t\t\t\t\tregulator-min-microvolt = <0x1b7740>;
+\t\t\t\t\tregulator-max-microvolt = <0x1b7740>;
+\t\t\t\t\tregulator-initial-mode = <0x03>;
+\t\t\t\t\tphandle = <{ph_l7b}>;
+\t\t\t\t}};
+
+\t\t\t\tldo17 {{
+\t\t\t\t\tregulator-name = "vreg_l17b";
+\t\t\t\t\tregulator-min-microvolt = <0x2f5d00>;
+\t\t\t\t\tregulator-max-microvolt = <0x2f5d00>;
+\t\t\t\t\tregulator-initial-mode = <0x03>;
+\t\t\t\t\tphandle = <{ph_l17b}>;
+\t\t\t\t}};
+\t\t\t}};
+\t\t}};"""
+    dts = replace_node_block(dts, r'^\t\trsc@17a00000 \{$', rsc_new)
+
+    # Mainline qcom,milos-gcc
+    gcc_new = f"""\t\tclock-controller@100000 {{
+\t\t\tcompatible = "qcom,milos-gcc";
+\t\t\treg = <0x100000 0x1f4200>;
+\t\t\tclocks = <{xo_ref} {sleep_clk} {pcie0} {pcie1} {ufs_rx0} {ufs_rx1} {ufs_tx0} {usb3_pipe}>;
+\t\t\tpower-domains = <{ph_rpmhpd} 0x00>;
+\t\t\t#clock-cells = <0x01>;
+\t\t\t#reset-cells = <0x01>;
+\t\t\t#power-domain-cells = <0x01>;
+\t\t\tprotected-clocks = <{gcc_prot}>;
+\t\t\tphandle = <{gcc_ph}>;
+\t\t}};"""
+    dts = replace_node_block(dts, r'^\t\tclock-controller@100000 \{$', gcc_new)
+
+    # Mainline qcom,milos-smmu-500 (drop QCOM TBU subnodes / custom properties)
+    smmu_new = f"""\t\tapps-smmu@15000000 {{
+\t\t\tcompatible = "qcom,milos-smmu-500", "qcom,smmu-500", "arm,mmu-500";
+\t\t\treg = <0x15000000 0x100000>;
+\t\t\t#iommu-cells = <0x02>;
+\t\t\t#global-interrupts = <0x01>;
+\t\t\tinterrupts = <{smmu_irqs}>;
+\t\t\tdma-coherent;
+\t\t\tstatus = "okay";
+\t\t\tphandle = <{smmu_ph}>;
+\t\t}};"""
+    dts = replace_node_block(dts, r'^\t\tapps-smmu@15000000 \{$', smmu_new)
+
+    # PMIV0104 sits at SPMI USID 0x07 on A059P (DTBO entry 65 overrode QRD 0x08)
+    s, e = find_node_block(dts, r'^\t\t\tqcom,pmiv0104@8 \{$')
+    pmiv_block = dts[s:e]
+    pmiv_block = pmiv_block.replace("reg = <0x08 0x00>;", "reg = <0x07 0x00>;", 1)
+    pmiv_block = re.sub(
+        r'(interrupts = <)([^>]+)(>;)',
+        lambda m: m.group(1) + re.sub(r'\b0x08\b', '0x07', m.group(2)) + m.group(3),
+        pmiv_block,
+    )
+    rep_new = f"""\t\t\t\teusb2-repeater@fd00 {{
+\t\t\t\t\tcompatible = "qcom,pmiv0104-eusb2-repeater";
+\t\t\t\t\treg = <0xfd00>;
+\t\t\t\t\t#phy-cells = <0x00>;
+\t\t\t\t\tvdd18-supply = <{ph_l7b}>;
+\t\t\t\t\tvdd3-supply = <{ph_l17b}>;
+\t\t\t\t\tqcom,tune-res-fsdif = [05];
+\t\t\t\t\tqcom,tune-usb2-amplitude = [06];
+\t\t\t\t\tqcom,tune-usb2-disc-thres = [01];
+\t\t\t\t\tqcom,tune-usb2-preem = [06];
+\t\t\t\t\tqcom,squelch-detector-bp = <0xfffffc18>;
+\t\t\t\t\tphandle = <{repeater_ph}>;
+\t\t\t\t}};"""
+    pmiv_block = replace_node_block(pmiv_block, r'^\t\t\t\teusb2-repeater@fd00 \{$', rep_new)
+    dts = dts[:s] + pmiv_block + dts[e:]
+
+    # Mainline eUSB2 HS PHY
+    hsphy_new = f"""\t\thsphy@88e3000 {{
+\t\t\tcompatible = "qcom,milos-snps-eusb2-phy", "qcom,sm8550-snps-eusb2-phy";
+\t\t\treg = <0x88e3000 0x154>;
+\t\t\t#phy-cells = <0x00>;
+\t\t\tclocks = <{rpmhcc_ph} 0x00>;
+\t\t\tclock-names = "ref";
+\t\t\tresets = <{gcc_ph} 0x11>;
+\t\t\tvdd-supply = <{l2b_ph}>;
+\t\t\tvdda12-supply = <{l4b_ph}>;
+\t\t\tphys = <{repeater_ph}>;
+\t\t\tstatus = "okay";
+\t\t\tphandle = <{hsphy_ph}>;
+\t\t}};"""
+    dts = replace_node_block(dts, r'^\t\thsphy@88e3000 \{$', hsphy_new)
+
+    # Flat mainline USB 2.0 High-Speed peripheral controller (no interconnects / no role-switch)
+    ssusb_new = f"""\t\tssusb@a600000 {{
+\t\t\tcompatible = "qcom,milos-dwc3", "qcom,snps-dwc3";
+\t\t\treg = <0xa600000 0xfc000>;
+\t\t\tclocks = <{gcc_ph} 0x12 {gcc_ph} 0x90 {gcc_ph} 0x0a {gcc_ph} 0x95 {gcc_ph} 0x92 {rpmhcc_ph} 0x00>;
+\t\t\tclock-names = "cfg_noc", "core", "iface", "sleep", "mock_utmi", "xo";
+\t\t\tassigned-clocks = <{gcc_ph} 0x92 {gcc_ph} 0x90>;
+\t\t\tassigned-clock-rates = <0x124f800 0xbebc200>;
+\t\t\tinterrupts-extended = <0x01 0x00 0x15a 0x04 0x01 0x00 0x15e 0x04 {pdc_ph} 0x0e 0x03 {pdc_ph} 0x0f 0x03 {pdc_ph} 0x19 0x04>;
+\t\t\tinterrupt-names = "dwc_usb3", "pwr_event", "dp_hs_phy_irq", "dm_hs_phy_irq", "ss_phy_irq";
+\t\t\tiommus = <{smmu_ph} 0x40 0x00>;
+\t\t\tpower-domains = <{gcc_ph} 0x06>;
+\t\t\trequired-opps = <{ph_opp_256}>;
+\t\t\tresets = <{gcc_ph} 0x16>;
+\t\t\tphys = <{hsphy_ph}>;
+\t\t\tphy-names = "usb2-phy";
+\t\t\tsnps,dis-u1-entry-quirk;
+\t\t\tsnps,dis-u2-entry-quirk;
+\t\t\tsnps,dis_enblslpm_quirk;
+\t\t\tsnps,dis_u2_susphy_quirk;
+\t\t\tsnps,dis_u3_susphy_quirk;
+\t\t\tsnps,has-lpm-erratum;
+\t\t\tsnps,hird-threshold = [00];
+\t\t\tsnps,is-utmi-l1-suspend;
+\t\t\tsnps,parkmode-disable-ss-quirk;
+\t\t\ttx-fifo-resize;
+\t\t\tdma-coherent;
+\t\t\tstatus = "okay";
+\t\t\tqcom,select-utmi-as-pipe-clk;
+\t\t\tdr_mode = "peripheral";
+\t\t\tmaximum-speed = "high-speed";
+\t\t\tphandle = <{ssusb_ph}>;
+\t\t}};"""
+    dts = replace_node_block(dts, r'^\t\tssusb@a600000 \{$', ssusb_new)
+    return dts
+
+
+def patch_reboot_reason(dts: str) -> str:
+    nvmem_cell = get_direct_prop(dts, r'^\t\treboot_reason \{$', "nvmem-cells")
+    rbm_new = f"""\t\treboot_reason {{
+\t\t\tcompatible = "qcom,reboot-reason";
+\t\t\tnvmem-cells = <{nvmem_cell}>;
+\t\t\tnvmem-cell-names = "restart_reason";
+\t\t\tmode-bootloader = <0x02>;
+\t\t\tmode-recovery = <0x03>;
+\t\t}};"""
+    return replace_node_block(dts, r'^\t\treboot_reason \{$', rbm_new)
+
+
+def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.Path, out_dtb: pathlib.Path | None) -> None:
+    raw = stock_vboot_path.read_bytes()
+    stock = lzma.decompress(raw) if stock_vboot_path.suffix == ".xz" else raw
+
+    if len(stock) != STOCK_PART_SIZE:
+        raise SystemExit(f"stock vendor_boot size {len(stock)} != {STOCK_PART_SIZE}")
+    if stock[STOCK_VBMETA_OFF:STOCK_VBMETA_OFF + 4] != b"AVB0" or stock[-64:-60] != b"AVBf":
+        raise SystemExit("stock vendor_boot missing expected AVB0/AVBf tail")
+
+    fields = list(struct.unpack_from(VNDRBOOT_HDR_FMT, stock, 0))
+    magic, ver, psize, _k, _r, rsz, _cmd, _t, _name, hsz, dtbsz, _dtbaddr, vtab_sz, _vn, _ve, bc_sz = fields
+    if magic != b"VNDRBOOT" or ver != 4 or hsz != 2128:
+        raise SystemExit("unexpected stock vendor_boot header")
+
+    ramdisk_off = align_up(hsz, psize)
+    dtb_off = ramdisk_off + align_up(rsz, psize)
+    vtab_off = dtb_off + align_up(dtbsz, psize)
+    bc_off = vtab_off + align_up(vtab_sz, psize)
+
+    dtb_parts = split_dtb_bundle(stock[dtb_off:dtb_off + dtbsz])
+    if len(dtb_parts) <= VOLCANO_DTB_IDX:
+        raise SystemExit(f"expected >= {VOLCANO_DTB_IDX + 1} DTBs in stock vendor_boot, got {len(dtb_parts)}")
+
+    with tempfile.TemporaryDirectory(prefix="sm7635-hybrid-dtb.") as tmpdir:
+        tmp = pathlib.Path(tmpdir)
+        in_dtb = tmp / "fdt9.dtb"
+        in_dts = tmp / "fdt9.dts"
+        patched_dts = tmp / "fdt9_hybrid.dts"
+        patched_dtb = tmp / "fdt9_hybrid.dtb"
+
+        in_dtb.write_bytes(dtb_parts[VOLCANO_DTB_IDX])
+        dts = subprocess.check_output(["dtc", "-q", "-I", "dtb", "-O", "dts", str(in_dtb)], text=True)
+        if EXPECTED_MODEL not in dts:
+            raise SystemExit(f"DTB index {VOLCANO_DTB_IDX} is not {EXPECTED_MODEL}")
+
+        dts = patch_chosen_and_reserved(dts)
+        dts = patch_rpmh_gcc_smmu_usb(dts)
+        dts = patch_reboot_reason(dts)
+
+        patched_dts.write_text(dts)
+        subprocess.check_call(["dtc", "-q", "-@", "-I", "dts", "-O", "dtb", "-o", str(patched_dtb), str(patched_dts)])
+        new_fdt9 = patched_dtb.read_bytes()
+        if out_dtb is not None:
+            out_dtb.write_bytes(new_fdt9)
+
+    dtb_parts[VOLCANO_DTB_IDX] = new_fdt9
+    new_dtb = b"".join(dtb_parts)
+
+    orig_cmd = fields[6].split(b"\x00", 1)[0].decode("ascii")
+    patched_cmd = " ".join(tok for tok in orig_cmd.split() if tok != "nosoftlockup").encode("ascii")
+    if len(patched_cmd) >= 2048:
+        raise SystemExit(f"patched vendor cmdline too long ({len(patched_cmd)} B)")
+    fields[6] = patched_cmd.ljust(2048, b"\x00")
+    fields[10] = len(new_dtb)
+
+    new_hdr = struct.pack(VNDRBOOT_HDR_FMT, *fields)
+    prefix = b"".join([
+        pad_page(new_hdr, psize),
+        pad_page(stock[ramdisk_off:ramdisk_off + rsz], psize),
+        pad_page(new_dtb, psize),
+        pad_page(stock[vtab_off:vtab_off + vtab_sz], psize),
+        pad_page(stock[bc_off:bc_off + bc_sz], psize),
+    ])
+    if len(prefix) > STOCK_VBMETA_OFF:
+        raise SystemExit(f"rebuilt vendor_boot prefix ({len(prefix)} B) exceeds stock AVB0 offset {STOCK_VBMETA_OFF}")
+
+    out = prefix + bytes(STOCK_VBMETA_OFF - len(prefix)) + stock[STOCK_VBMETA_OFF:]
+    if len(out) != STOCK_PART_SIZE:
+        raise SystemExit(f"unexpected output size {len(out)} != {STOCK_PART_SIZE}")
+    out_path.write_bytes(out)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Build hybrid Linux 7.3 vendor_boot image for SM7635 / mb003.")
+    parser.add_argument("--stock-vendor-boot", required=True, type=pathlib.Path)
+    parser.add_argument("--output", required=True, type=pathlib.Path)
+    parser.add_argument("--out-dtb", type=pathlib.Path, default=None, help="Optional path to save patched DTB #9.")
+    args = parser.parse_args()
+    build_hybrid_vendor_boot(args.stock_vendor_boot, args.output, args.out_dtb)
+
+
+if __name__ == "__main__":
+    main()

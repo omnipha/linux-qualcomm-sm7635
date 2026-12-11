@@ -107,7 +107,7 @@ fi
 # Start key-only Dropbear SSH server on port 22.
 mkdir -p /etc/dropbear /var/run
 if [ -x /bin/dropbear ]; then
-	if /bin/dropbear -E -R -s -g -p 22 >/run/dropbear.log 2>&1 & then
+	if /bin/dropbear -R -s -g -p 22 >/run/dropbear.log 2>&1; then
 		log 'Dropbear SSH server started (key-only, port 22)'
 	else
 		log 'ERROR: Failed to start Dropbear SSH server'

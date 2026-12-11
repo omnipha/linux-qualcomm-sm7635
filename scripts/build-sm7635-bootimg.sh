@@ -8,7 +8,8 @@
 #   - boot.img             (Android header v4: gzipped Image.gz + cmdline)
 #   - boot-signed-tail.img (optional 100 MiB boot.img preserving stock AVB tail)
 #   - init_boot.img        (Android header v4: BusyBox + Dropbear initramfs)
-#   - vendor_boot.img          (Android header v4: Pro DTB + vendor ramdisk + bootconfig)
+#   - vendor_boot-dtb-swap.img (optional 100 MiB stock vendor_boot with Pro DTB + AVB tail)
+#   - vendor_boot-hybrid.img   (optional 100 MiB stock vendor_boot patching Volcano DTB #9 in-place + AVB tail)
 #   - dtbo-empty.img         (Empty DTBO table v0 for neutralizing dtbo_b)
 #   - dtbo-noop.img          (1-entry matching no-op DTBO overlay)
 #   - dtbo-swap-65.img       (optional 24 MiB stock dtbo_b with entry 65 swapped to no-op + AVB tail)
@@ -42,7 +43,7 @@ if [ -z "$PUBKEY" ]; then
 	fi
 fi
 
-DEFAULT_CMDLINE="earlycon=tty0 console=tty0 console=ttyGS0 ignore_loglevel loglevel=8 printk.time=1 clk_ignore_unused pd_ignore_unused oops=panic panic=60 sm7635_watchdog=600"
+DEFAULT_CMDLINE="earlycon=tty0 console=tty0 console=ttyGS0 ignore_loglevel loglevel=8 printk.time=1 clk_ignore_unused pd_ignore_unused oops=panic panic=60 sm7635_watchdog=600 panic_on_no_udc=1 initcall_blacklist=qnoc_driver_init maxcpus=1"
 CMDLINE=${CMDLINE:-$DEFAULT_CMDLINE}
 VENDOR_CMDLINE=${VENDOR_CMDLINE:-"$DEFAULT_CMDLINE bootconfig"}
 
@@ -558,6 +559,14 @@ PY
 	VBOOT_SWAP_OPT="vendor_boot-dtb-swap.img"
 fi
 
+VBOOT_HYBRID_OPT=""
+if [ "$NO_STOCK_TAIL" -eq 0 ] && [ -n "$STOCK_VENDOR_BOOT" ] && [ -f "$STOCK_VENDOR_BOOT" ]; then
+	python3 "$ROOT/scripts/sm7635_hybrid_dtb.py" \
+		--stock-vendor-boot "$STOCK_VENDOR_BOOT" \
+		--output "$DIST_DIR/vendor_boot-hybrid.img"
+	VBOOT_HYBRID_OPT="vendor_boot-hybrid.img"
+fi
+
 DTBO_SWAP_OPT=""
 if [ "$NO_STOCK_TAIL" -eq 0 ] && [ -n "$STOCK_DTBO" ] && [ -f "$STOCK_DTBO" ]; then
 	python3 - "$STOCK_DTBO" "$STAGE/noop.dtbo" "$DIST_DIR/dtbo-swap-65.img" <<'PY'
@@ -612,7 +621,7 @@ fi
 
 (
 	cd "$DIST_DIR"
-	sha256sum boot.img $SIGNED_TAIL_OPT init_boot.img vendor_boot.img $VBOOT_SWAP_OPT boot-standalone.img \
+	sha256sum boot.img $SIGNED_TAIL_OPT init_boot.img vendor_boot.img $VBOOT_SWAP_OPT $VBOOT_HYBRID_OPT boot-standalone.img \
 		dtbo-empty.img dtbo-noop.img $DTBO_SWAP_OPT Image.gz milos-nothing-asteroids-pro.dtb \
 		initramfs.cpio.lz4 vendor_ramdisk.cpio.lz4 > SHA256SUMS
 )
