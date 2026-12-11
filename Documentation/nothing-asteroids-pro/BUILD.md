@@ -63,3 +63,12 @@ Stock header geometry matched from `~/phone-second-life-data/mb003/parts/`:
 Verified stock rollback partitions for `mb003` are archived in `~/github_repos/phone-second-life/devices/mb003/boot/stock-2026-10-19/` (`.xz` images with `SHA256SUMS` and `parts-a/b.sha256`). Testing on Slot B (`boot_b`, `init_boot_b`, `vendor_boot_b`, `dtbo_b`) leaves Slot A untouched so rollback is `fastboot --set-active=a`.
 
 Never write `xbl*`, `abl`, `devcfg`, `modem*`, `persist`, `vbmeta*`, or `super`, and never relock the bootloader.
+
+## 5. Default Cmdline & Autonomous Recovery Timers
+
+- **Default boot cmdline (`CMDLINE` override in `scripts/build-sm7635-bootimg.sh`):**
+  `earlycon=tty0 console=tty0 console=ttyGS0 ignore_loglevel loglevel=8 printk.time=1 clk_ignore_unused pd_ignore_unused panic=5` (`VENDOR_CMDLINE` appends `bootconfig`).
+- **USB gadget wait (`gadget-setup.sh`):** `UDC_TIMEOUT_S` defaults to `25` s (override via env var).
+- **Initramfs watchdog (`initramfs-init`):** defaults to `150` s (`sm7635_watchdog=<seconds>` or `reboot_bootloader_after=<seconds>`, `0` disables); writes `0x02` (`bootloader`) via `/sbin/reboot-bootloader` unless `/run/keep` exists.
+- **No-UDC failure path:** logs `devices_deferred` and filtered `dmesg` to `/dev/kmsg` and `/dev/tty0`; if `panic_on_no_udc=1` is passed on cmdline, invokes `sysrq-c` directly so `panic=<N>` controls the hold duration, otherwise sleeps `15` s and invokes `/sbin/reboot-bootloader 2`.
+- **Reboot-mode & panic defaults:** `pmk8550.dtsi` wires `nvmem-reboot-mode` (`pmk8550_sdam_2` `0x7100`, `reboot-reason@48`, `bits <1 7>`, `mode-bootloader = <0x02>`), with `CONFIG_SPMI=y`, `CONFIG_SPMI_MSM_PMIC_ARB=y`, `CONFIG_NVMEM_SPMI_SDAM=y`, `CONFIG_NVMEM_REBOOT_MODE=y`, `CONFIG_PANIC_ON_OOPS=y`, `CONFIG_BOOTPARAM_SOFTLOCKUP_PANIC=1`, and `CONFIG_BOOTPARAM_HUNG_TASK_PANIC=1`. Note that stock `live-fdt.dts` exposes only `qcom,gh-watchdog` (Gunyah hypervisor watchdog) and no APSS `kpss-wdt` block.
