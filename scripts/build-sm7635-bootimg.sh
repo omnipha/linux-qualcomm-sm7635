@@ -386,6 +386,38 @@ hdr = struct.pack(">8I", 0xd7b7ab1e, 32, 32, 32, 0, 32, 4096, 0)
 pathlib.Path(sys.argv[1]).write_bytes(hdr.ljust(4096, b"\x00"))
 PY
 
+# Single-entry matching no-op DTBO (matching A059P board/msm/oem/pmic IDs)
+cat >"$STAGE/noop-dtbo.dts" <<'EOF'
+/dts-v1/;
+/plugin/;
+
+/ {
+	qcom,pmic-id-size = <0x08>;
+	qcom,pmic-id = <0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00>;
+	qcom,msm-id = <0x280 0x10000 0x281 0x10000 0x27c 0x10000>;
+	qcom,board-id = <0x0b 0x00>;
+	qcom,oem-id = <0x02>;
+
+	fragment@0 {
+		target-path = "/";
+
+		__overlay__ {
+		};
+	};
+};
+EOF
+dtc -q -I dts -O dtb -o "$STAGE/noop.dtbo" "$STAGE/noop-dtbo.dts"
+python3 - "$STAGE/noop.dtbo" "$DIST_DIR/dtbo-noop.img" <<'PY'
+import pathlib, struct, sys
+blob = pathlib.Path(sys.argv[1]).read_bytes()
+total_sz = 64 + len(blob)
+hdr = struct.pack(">8I", 0xd7b7ab1e, total_sz, 32, 32, 1, 32, 4096, 0)
+entry = struct.pack(">8I", len(blob), 64, 0, 0, 0, 0, 0, 0)
+img = hdr + entry + blob
+pad = ((len(img) + 4095) // 4096) * 4096
+pathlib.Path(sys.argv[2]).write_bytes(img.ljust(pad, b"\x00"))
+PY
+
 SIGNED_TAIL_OPT=""
 if [ "$NO_STOCK_TAIL" -eq 0 ] && [ -n "$STOCK_BOOT" ] && [ -f "$STOCK_BOOT" ]; then
 	python3 - "$DIST_DIR/boot.img" "$STOCK_BOOT" "$DIST_DIR/boot-signed-tail.img" <<'PY'
@@ -423,7 +455,7 @@ fi
 (
 	cd "$DIST_DIR"
 	sha256sum boot.img $SIGNED_TAIL_OPT init_boot.img vendor_boot.img boot-standalone.img \
-		dtbo-empty.img Image.gz milos-nothing-asteroids-pro.dtb \
+		dtbo-empty.img dtbo-noop.img Image.gz milos-nothing-asteroids-pro.dtb \
 		initramfs.cpio.lz4 vendor_ramdisk.cpio.lz4 > SHA256SUMS
 )
 

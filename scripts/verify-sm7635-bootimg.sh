@@ -13,7 +13,7 @@ for tool in unpack_bootimg python3 lz4 dtc sha256sum; do
 done
 
 for f in boot.img init_boot.img vendor_boot.img boot-standalone.img \
-	dtbo-empty.img Image.gz milos-nothing-asteroids-pro.dtb \
+	dtbo-empty.img dtbo-noop.img Image.gz milos-nothing-asteroids-pro.dtb \
 	initramfs.cpio.lz4 vendor_ramdisk.cpio.lz4 SHA256SUMS; do
 	[ -s "$DIST_DIR/$f" ] || die "missing artifact: $DIST_DIR/$f"
 done
@@ -116,6 +116,18 @@ dtbo_bytes = (dist / "dtbo-empty.img").read_bytes()
 magic, total_sz, hdr_sz, entry_sz, entry_cnt, entries_off, page_sz, ver = struct.unpack(">8I", dtbo_bytes[:32])
 check("dtbo-empty.img valid DTBO v0 with 0 entries (4096 B)",
       len(dtbo_bytes) == 4096 and magic == 0xd7b7ab1e and entry_cnt == 0 and total_sz == 32)
+
+noop_bytes = (dist / "dtbo-noop.img").read_bytes()
+n_magic, n_total, n_hdr, n_esz, n_cnt, n_eoff, n_psz, n_ver = struct.unpack(">8I", noop_bytes[:32])
+e_sz, e_off, e_id, e_rev, c0, c1, c2, c3 = struct.unpack(">8I", noop_bytes[32:64])
+noop_ok = (len(noop_bytes) == 4096 and n_magic == 0xd7b7ab1e and n_cnt == 1 and n_total == 64 + e_sz and e_off == 64)
+if noop_ok:
+    (tmp / "noop.dtbo").write_bytes(noop_bytes[e_off:e_off+e_sz])
+    rc = subprocess.call(["fdtoverlay", "-i", str(dist / "milos-nothing-asteroids-pro.dtb"),
+                          "-o", str(tmp / "noop-merged.dtb"), str(tmp / "noop.dtbo")],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    noop_ok = (rc == 0)
+check("dtbo-noop.img valid 1-entry DTBO applying cleanly via fdtoverlay", noop_ok)
 
 # Decompress and inspect initramfs cpio
 cpio_bytes = subprocess.check_output(["lz4", "-d", "-c", str(dist / "initramfs.cpio.lz4")])

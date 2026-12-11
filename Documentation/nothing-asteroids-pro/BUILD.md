@@ -42,7 +42,8 @@ The script pins `SOURCE_DATE_EPOCH`, `KBUILD_BUILD_TIMESTAMP`, `LC_ALL=C`, `TZ=U
 | `init_boot.img` | v4 | `initramfs.cpio.lz4` (BusyBox, Dropbear, `gadget-setup.sh`, `reboot-bootloader`) | `init_boot_b` |
 | `vendor_boot.img` | v4 | `milos-nothing-asteroids-pro.dtb` + `vendor_ramdisk.cpio.lz4` + `bootconfig` | `vendor_boot_b` |
 | `boot-standalone.img` | v2 | `Image.gz` + `initramfs.cpio.lz4` + `milos-nothing-asteroids-pro.dtb` | `fastboot boot` test |
-| `dtbo-empty.img` | DTBO v0 | Empty 0-entry DTBO table (4096 B) | `dtbo_b` |
+| `dtbo-empty.img` | DTBO v0 | Empty 0-entry DTBO table (4096 B) | `dtbo_b` (unmatched) |
+| `dtbo-noop.img` | DTBO v0 | 1-entry matching no-op DTBO overlay (4096 B) | `dtbo_b` |
 
 Stock header geometry matched from `~/phone-second-life-data/mb003/parts/`:
 
