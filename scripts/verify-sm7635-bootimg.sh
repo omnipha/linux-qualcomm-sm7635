@@ -143,6 +143,21 @@ if noop_ok:
     noop_ok = (rc == 0)
 check("dtbo-noop.img valid 1-entry DTBO applying cleanly via fdtoverlay", noop_ok)
 
+dtbo_swap = dist / "dtbo-swap-65.img"
+if dtbo_swap.exists():
+    ds_bytes = dtbo_swap.read_bytes()
+    d_magic, d_total, d_hdr, d_esz, d_cnt, d_eoff, d_psz, d_ver = struct.unpack(">8I", ds_bytes[:32])
+    s65_sz, s65_off = struct.unpack(">2I", ds_bytes[d_eoff + 65 * d_esz:d_eoff + 65 * d_esz + 8])
+    ds_ok = (len(ds_bytes) == 25165824 and d_magic == 0xd7b7ab1e and d_cnt == 76
+             and ds_bytes[20037632:20037636] == b"AVB0" and ds_bytes[-64:-60] == b"AVBf")
+    if ds_ok:
+        (tmp / "swap65.dtbo").write_bytes(ds_bytes[s65_off:s65_off + s65_sz])
+        rc = subprocess.call(["fdtoverlay", "-i", str(dist / "milos-nothing-asteroids-pro.dtb"),
+                              "-o", str(tmp / "swap65-merged.dtb"), str(tmp / "swap65.dtbo")],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        ds_ok = (rc == 0)
+    check("dtbo-swap-65.img valid 24 MiB stock DTBO with entry 65 swapped + AVB tail", ds_ok)
+
 # Decompress and inspect initramfs cpio
 cpio_bytes = subprocess.check_output(["lz4", "-d", "-c", str(dist / "initramfs.cpio.lz4")])
 pos = 0

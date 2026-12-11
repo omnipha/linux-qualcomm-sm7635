@@ -9,7 +9,9 @@
 #   - boot-signed-tail.img (optional 100 MiB boot.img preserving stock AVB tail)
 #   - init_boot.img        (Android header v4: BusyBox + Dropbear initramfs)
 #   - vendor_boot.img          (Android header v4: Pro DTB + vendor ramdisk + bootconfig)
-#   - vendor_boot-dtb-swap.img (optional 100 MiB stock vendor_boot with only DTB swapped + AVB tail)
+#   - dtbo-empty.img         (Empty DTBO table v0 for neutralizing dtbo_b)
+#   - dtbo-noop.img          (1-entry matching no-op DTBO overlay)
+#   - dtbo-swap-65.img       (optional 24 MiB stock dtbo_b with entry 65 swapped to no-op + AVB tail)
 #   - boot-standalone.img (Android header v2: Image.gz + initramfs + Pro DTB for fastboot boot)
 #   - dtbo-empty.img      (Empty DTBO table v0 for neutralizing dtbo_b)
 #   - SHA256SUMS          (Reproducible SHA-256 manifest)
@@ -56,6 +58,7 @@ CLEAN_BUILD=0
 SKIP_KERNEL=0
 STOCK_BOOT=${STOCK_BOOT:-}
 STOCK_VENDOR_BOOT=${STOCK_VENDOR_BOOT:-}
+STOCK_DTBO=${STOCK_DTBO:-}
 NO_STOCK_TAIL=0
 
 if [ -z "$STOCK_BOOT" ]; then
@@ -82,6 +85,18 @@ if [ -z "$STOCK_VENDOR_BOOT" ]; then
 	done
 fi
 
+if [ -z "$STOCK_DTBO" ]; then
+	for cand in \
+		"$HOME/phone-second-life-data/mb003/parts/dtbo_b.img" \
+		"$HOME/phone-second-life-data/mb003/parts/dtbo_a.img" \
+		"$HOME/github_repos/phone-second-life/devices/mb003/boot/stock-2026-10-19/dtbo_b.img.xz"; do
+		if [ -f "$cand" ]; then
+			STOCK_DTBO="$cand"
+			break
+		fi
+	done
+fi
+
 usage() {
 	cat <<EOF
 Usage: $(basename "$0") [OPTIONS]
@@ -96,6 +111,7 @@ Options:
   --dropbear-tar PATH    dropbear source tarball (default: $DROPBEAR_TARBALL)
   --stock-boot PATH        Stock boot_a/b image (.img or .img.xz) for signed-tail boot-signed-tail.img
   --stock-vendor-boot PATH Stock vendor_boot_a/b image (.img or .img.xz) for vendor_boot-dtb-swap.img
+  --stock-dtbo PATH        Stock dtbo_a/b image (.img or .img.xz) for dtbo-swap-65.img
   --no-stock-tail          Do not generate signed-tail stock-envelope images
   -j, --jobs N           Parallel build jobs (default: $JOBS)
   -h, --help             Show this help
@@ -113,6 +129,7 @@ while [ "$#" -gt 0 ]; do
 		--dropbear-tar) DROPBEAR_TARBALL="$2"; shift 2 ;;
 		--stock-boot) STOCK_BOOT="$2"; shift 2 ;;
 		--stock-vendor-boot) STOCK_VENDOR_BOOT="$2"; shift 2 ;;
+		--stock-dtbo) STOCK_DTBO="$2"; shift 2 ;;
 		--no-stock-tail) NO_STOCK_TAIL=1; shift ;;
 		-j|--jobs) JOBS="$2"; shift 2 ;;
 		-h|--help) usage; exit 0 ;;
@@ -410,6 +427,8 @@ cat >"$STAGE/noop-dtbo.dts" <<'EOF'
 / {
 	qcom,pmic-id-size = <0x08>;
 	qcom,pmic-id = <0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00>;
+	model = "Qualcomm Technologies, Inc. Volcano QRD Pro";
+	compatible = "qcom,volcano-qrd", "qcom,volcano", "qcom,volcanop-qrd", "qcom,volcanop", "qcom,qrd";
 	qcom,msm-id = <0x280 0x10000 0x281 0x10000 0x27c 0x10000>;
 	qcom,board-id = <0x0b 0x00>;
 	qcom,oem-id = <0x02>;
@@ -532,10 +551,46 @@ PY
 	VBOOT_SWAP_OPT="vendor_boot-dtb-swap.img"
 fi
 
+DTBO_SWAP_OPT=""
+if [ "$NO_STOCK_TAIL" -eq 0 ] && [ -n "$STOCK_DTBO" ] && [ -f "$STOCK_DTBO" ]; then
+	python3 - "$STOCK_DTBO" "$STAGE/noop.dtbo" "$DIST_DIR/dtbo-swap-65.img" <<'PY'
+import lzma, pathlib, struct, sys
+
+stock_path = pathlib.Path(sys.argv[1])
+noop_blob = pathlib.Path(sys.argv[2]).read_bytes()
+out_path = pathlib.Path(sys.argv[3])
+
+stock = bytearray(lzma.decompress(stock_path.read_bytes()) if stock_path.suffix == ".xz" else stock_path.read_bytes())
+
+PART_SIZE = 25165824
+VBMETA_OFF = 20037632
+ENTRY_IDX = 65
+
+if len(stock) != PART_SIZE:
+    raise SystemExit(f"stock dtbo size {len(stock)} != {PART_SIZE}")
+if stock[VBMETA_OFF:VBMETA_OFF+4] != b"AVB0" or stock[-64:-60] != b"AVBf":
+    raise SystemExit("stock dtbo missing expected AVB0/AVBf tail")
+
+magic, total_sz, hdr_sz, entry_sz, entry_cnt, entries_off, page_sz, ver = struct.unpack_from(">8I", stock, 0)
+if magic != 0xd7b7ab1e or entry_cnt <= ENTRY_IDX or entry_sz != 32:
+    raise SystemExit("unexpected stock dtbo header")
+
+ent_off = entries_off + ENTRY_IDX * entry_sz
+old_sz, dt_off, dt_id, dt_rev, c0, c1, c2, c3 = struct.unpack_from(">8I", stock, ent_off)
+if len(noop_blob) > old_sz:
+    raise SystemExit(f"noop.dtbo ({len(noop_blob)} B) exceeds slot 65 size ({old_sz} B)")
+
+struct.pack_into(">I", stock, ent_off, len(noop_blob))
+stock[dt_off:dt_off + old_sz] = noop_blob + bytes(old_sz - len(noop_blob))
+out_path.write_bytes(bytes(stock))
+PY
+	DTBO_SWAP_OPT="dtbo-swap-65.img"
+fi
+
 (
 	cd "$DIST_DIR"
 	sha256sum boot.img $SIGNED_TAIL_OPT init_boot.img vendor_boot.img $VBOOT_SWAP_OPT boot-standalone.img \
-		dtbo-empty.img dtbo-noop.img Image.gz milos-nothing-asteroids-pro.dtb \
+		dtbo-empty.img dtbo-noop.img $DTBO_SWAP_OPT Image.gz milos-nothing-asteroids-pro.dtb \
 		initramfs.cpio.lz4 vendor_ramdisk.cpio.lz4 > SHA256SUMS
 )
 

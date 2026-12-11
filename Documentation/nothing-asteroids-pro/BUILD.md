@@ -30,6 +30,7 @@ Useful options:
 - `--pubkey PATH`: override the SSH public key baked into `initramfs.cpio.lz4`.
 - `--stock-boot PATH`: stock `boot_a/b` image (`.img` or `.img.xz`) used to preserve the stock AVB signed tail (`13,955,072..100,663,296`) in `boot-signed-tail.img`.
 - `--stock-vendor-boot PATH`: stock `vendor_boot_a/b` image (`.img` or `.img.xz`) used to build `vendor_boot-dtb-swap.img` (preserving stock header, `vendor_ramdisk00`, `bootconfig`, and AVB tail `18,255,872..100,663,296`).
+- `--stock-dtbo PATH`: stock `dtbo_a/b` image (`.img` or `.img.xz`) used to build `dtbo-swap-65.img` (preserving all 76 entries and AVB tail `20,037,632..25,165,824`, replacing entry 65 with a no-op overlay).
 - `--no-stock-tail`: skip generating signed-tail stock-envelope images.
 
 The script pins `SOURCE_DATE_EPOCH`, `KBUILD_BUILD_TIMESTAMP`, `LC_ALL=C`, `TZ=UTC0`, `cpio --reproducible --owner=0:0`, and `lz4 -l -9` so repeated runs against identical inputs produce identical SHA-256 checksums.
@@ -46,6 +47,7 @@ The script pins `SOURCE_DATE_EPOCH`, `KBUILD_BUILD_TIMESTAMP`, `LC_ALL=C`, `TZ=U
 | `boot-standalone.img` | v2 | `Image.gz` + `initramfs.cpio.lz4` + `milos-nothing-asteroids-pro.dtb` | `fastboot boot` test |
 | `dtbo-empty.img` | DTBO v0 | Empty 0-entry DTBO table (4096 B) | `dtbo_b` (unmatched) |
 | `dtbo-noop.img` | DTBO v0 | 1-entry matching no-op DTBO overlay (4096 B) | `dtbo_b` |
+| `dtbo-swap-65.img` | DTBO v0 | Stock `dtbo_b` with entry 65 swapped to no-op + AVB tail (`25,165,824` B) | `dtbo_b` |
 
 Stock header geometry matched from `~/phone-second-life-data/mb003/parts/`:
 
