@@ -353,6 +353,10 @@ if grep -qx "CONFIG_ATH11K_AHB=m" "$OUT_DIR/.config"; then
 		$OUT_DIR/drivers/net/wireless/ath/ath11k/ath11k.ko \
 		$OUT_DIR/drivers/net/wireless/ath/ath11k/ath11k_ahb.ko"
 fi
+if grep -qx "CONFIG_LEDS_AW200XX=m" "$OUT_DIR/.config"; then
+	STAGE_MODS="$STAGE_MODS \
+		$OUT_DIR/drivers/leds/leds-aw200xx.ko"
+fi
 if [ -n "$STAGE_MODS" ]; then
 	mkdir -p "$IROOT/lib/modules"
 	for ko in $STAGE_MODS; do

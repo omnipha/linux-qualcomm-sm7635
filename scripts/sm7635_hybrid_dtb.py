@@ -2128,6 +2128,57 @@ def patch_camera(dts: str) -> str:
     return dts
 
 
+def patch_glyph_leds(dts: str) -> str:
+    """Wire Awinic AW20036 36-channel glyph matrix LED controller on i2c7 @ 0x3a."""
+    tlmm_ph = get_phandle(dts, r'^\t\tpinctrl@f100000 \{$')
+
+    glyph_specs = [
+        (0x00, "glyph-1", 0), (0x01, "glyph-1", 1), (0x02, "glyph-1", 2),
+        (0x03, "glyph-1", 3), (0x04, "glyph-1", 4), (0x05, "glyph-1", 5),
+        (0x06, "glyph-1", 6), (0x07, "glyph-2", 0), (0x08, "glyph-3", 0),
+        (0x09, "glyph-3", 1), (0x0a, "glyph-3", 2), (0x0b, "glyph-3", 3),
+        (0x0c, "glyph-1", 7), (0x0d, "glyph-1", 8), (0x0e, "glyph-1", 9),
+        (0x0f, "glyph-1", 10), (0x10, "glyph-1", 11), (0x11, "glyph-1", 12),
+        (0x12, "glyph-1", 13), (0x13, "glyph-2", 1), (0x14, "glyph-2", 2),
+        (0x15, "glyph-3", 4), (0x16, "glyph-3", 5), (0x17, "glyph-3", 6),
+        (0x18, "glyph-1", 14), (0x19, "glyph-1", 15), (0x1a, "glyph-1", 16),
+        (0x1b, "glyph-1", 17), (0x1c, "glyph-1", 18), (0x1d, "glyph-1", 19),
+        (0x1e, "glyph-2", 3), (0x1f, "glyph-2", 4), (0x20, "glyph-3", 7),
+        (0x21, "glyph-3", 8), (0x22, "glyph-3", 9), (0x23, "glyph-3", 10),
+    ]
+
+    led_children = "\n\n".join(
+        f"""\t\t\t\t\tled@{reg:x} {{
+\t\t\t\t\t\treg = <0x{reg:02x}>;
+\t\t\t\t\t\tcolor = <0x00>;
+\t\t\t\t\t\tfunction = "{fn}";
+\t\t\t\t\t\tfunction-enumerator = <0x{enum:02x}>;
+\t\t\t\t\t\tled-max-microamp = <0x19a0>;
+\t\t\t\t\t}};"""
+        for reg, fn, enum in glyph_specs
+    )
+
+    aw20036_node = f"""\t\t\t\tled-controller@3a {{
+\t\t\t\t\tcompatible = "awinic,aw20036";
+\t\t\t\t\treg = <0x3a>;
+\t\t\t\t\t#address-cells = <0x01>;
+\t\t\t\t\t#size-cells = <0x00>;
+\t\t\t\t\tenable-gpios = <{tlmm_ph} 0x36 0x00>;
+
+{led_children}
+\t\t\t\t}};"""
+
+    dts, n = re.subn(
+        r'(\t\t\ti2c@880000 \{[\s\S]*?)(\n\t\t\t\};\n\n\t\t\ti2c@898000 \{)',
+        r'\1\n\n' + aw20036_node + r'\2',
+        dts,
+        count=1,
+    )
+    if n != 1:
+        raise SystemExit("failed to insert led-controller@3a inside i2c@880000")
+    return dts
+
+
 def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.Path, out_dtb: pathlib.Path | None) -> None:
     raw = stock_vboot_path.read_bytes()
     stock = lzma.decompress(raw) if stock_vboot_path.suffix == ".xz" else raw
@@ -2177,6 +2228,7 @@ def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.P
         dts = patch_pmic_glink(dts)
         dts = patch_bluetooth(dts)
         dts = patch_camera(dts)
+        dts = patch_glyph_leds(dts)
 
         patched_dts.write_text(dts)
         subprocess.check_call(["dtc", "-q", "-@", "-I", "dts", "-O", "dtb", "-o", str(patched_dtb), str(patched_dts)])
