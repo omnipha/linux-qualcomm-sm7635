@@ -2401,6 +2401,57 @@ def patch_fingerprint(dts: str) -> str:
     return dts
 
 
+def patch_mpss(dts: str) -> str:
+    """Enable mainline MPSS PAS remoteproc and glink-edge for mb003."""
+    intc_ph = get_phandle(dts, r'^\t\tinterrupt-controller@17100000 \{$')
+    rpmhcc_ph = get_phandle(dts, r'^\t\t\tclock-controller \{$')
+    rpmhpd_ph = get_phandle(dts, r'^\t\t\tpower-controller \{$')
+    mc_virt_ph = get_phandle(dts, r'^\t\tinterconnect@1 \{$')
+    aoss_qmp_ph = get_phandle(dts, r'^\t\tpower-controller@c300000 \{$')
+    ipcc_ph = get_phandle(dts, r'^\t\tqcom,ipcc@405000 \{$')
+    mpss_mem_ph = get_phandle(dts, r'^\t\tmpss_region@8ac00000 \{$')
+
+    smp2p_start = dts.find("\t\tqcom,smp2p-modem {")
+    if smp2p_start < 0:
+        raise SystemExit("failed to find qcom,smp2p-modem block")
+    smp2p_end = dts.find("\n\t\t};", smp2p_start)
+    if smp2p_end < 0:
+        raise SystemExit("failed to find end of qcom,smp2p-modem block")
+    mpss_smp2p_blk = dts[smp2p_start:smp2p_end + 4]
+    mpss_out_ph = get_phandle(mpss_smp2p_blk, r'^\t\t\tmaster-kernel \{$')
+    mpss_in_ph = get_phandle(mpss_smp2p_blk, r'^\t\t\tslave-kernel \{$')
+
+    mpss_ph = get_phandle(dts, r'^\t\tremoteproc-mss@04080000 \{$')
+    mpss_new = f"""\t\tremoteproc@4080000 {{
+\t\t\tcompatible = "qcom,milos-mpss-pas";
+\t\t\treg = <0x04080000 0x10000>;
+\t\t\tinterrupts-extended = <{intc_ph} 0x00 0x108 0x01 {mpss_in_ph} 0x00 0x01 {mpss_in_ph} 0x01 0x01 {mpss_in_ph} 0x02 0x01 {mpss_in_ph} 0x03 0x01 {mpss_in_ph} 0x07 0x01>;
+\t\t\tinterrupt-names = "wdog", "fatal", "ready", "handover", "stop-ack", "shutdown-ack";
+\t\t\tclocks = <{rpmhcc_ph} 0x00>;
+\t\t\tclock-names = "xo";
+\t\t\tpower-domains = <{rpmhpd_ph} 0x00 {rpmhpd_ph} 0x0c>;
+\t\t\tpower-domain-names = "cx", "mss";
+\t\t\tinterconnects = <{mc_virt_ph} 0x00 0x07 {mc_virt_ph} 0x01 0x07>;
+\t\t\tmemory-region = <{mpss_mem_ph}>;
+\t\t\tqcom,qmp = <{aoss_qmp_ph}>;
+\t\t\tqcom,smem-states = <{mpss_out_ph} 0x00>;
+\t\t\tqcom,smem-state-names = "stop";
+\t\t\tstatus = "okay";
+\t\t\tphandle = <{mpss_ph}>;
+
+\t\t\tglink-edge {{
+\t\t\t\tinterrupts-extended = <{ipcc_ph} 0x02 0x00 0x01>;
+\t\t\t\tmboxes = <{ipcc_ph} 0x02 0x00>;
+\t\t\t\tlabel = "mpss";
+\t\t\t\tqcom,remote-pid = <0x01>;
+\t\t\t}};
+\t\t}};"""
+    dts = replace_node_block(dts, r'^\t\tremoteproc-mss@04080000 \{$', mpss_new)
+    dts = dts.replace('"/soc/remoteproc-mss@04080000/glink-edge"', '"/soc/remoteproc@4080000/glink-edge"')
+    dts = dts.replace('"/soc/remoteproc-mss@04080000"', '"/soc/remoteproc@4080000"')
+    return dts
+
+
 def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.Path, out_dtb: pathlib.Path | None) -> None:
     raw = stock_vboot_path.read_bytes()
     stock = lzma.decompress(raw) if stock_vboot_path.suffix == ".xz" else raw
@@ -2454,6 +2505,7 @@ def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.P
         dts = patch_nfc(dts)
         dts = patch_i2c8(dts)
         dts = patch_fingerprint(dts)
+        dts = patch_mpss(dts)
 
         patched_dts.write_text(dts)
         subprocess.check_call(["dtc", "-q", "-@", "-I", "dts", "-O", "dtb", "-o", str(patched_dtb), str(patched_dts)])
