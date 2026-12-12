@@ -1648,6 +1648,100 @@ def patch_pmic_glink(dts: str) -> str:
     return dts
 
 
+def patch_bluetooth(dts: str) -> str:
+    """Enable uart11 (serial@890000) and WCN6750 Bluetooth serdev for hci_qca (#18)."""
+    m_bt = re.search(r'^\t\tbt_wcn6750 \{$', dts, flags=re.M)
+    if m_bt:
+        pos = dts.find("{", m_bt.start()) + 1
+        dts = dts[:pos] + '\n\t\t\tstatus = "disabled";' + dts[pos:]
+
+    tlmm_ph = get_phandle(dts, r'^\t\tpinctrl@f100000 \{$')
+    gcc_ph = get_phandle(dts, r'^\t\tclock-controller@100000 \{$')
+    clk_virt_ph = get_phandle(dts, r'^\t\tinterconnect@0 \{$')
+    cnoc_cfg_ph = get_phandle(dts, r'^\t\tinterconnect@1600000 \{$')
+    gem_noc_ph = get_phandle(dts, r'^\t\tinterconnect@24100000 \{$')
+    s1b_ph = get_phandle(dts, r'^\t\t\t\tsmps1 \{$')
+    s2b_ph = get_phandle(dts, r'^\t\t\t\tsmps2 \{$')
+    s3b_ph = get_phandle(dts, r'^\t\t\t\tsmps3 \{$')
+    l7b_ph = get_phandle(dts, r'^\t\t\t\tldo7 \{$')
+    pm3001a_ph = get_phandle(dts, r'^\t\tpm3001a-s1j \{$')
+    ph_u11_def, ph_u11_cr, ph_bt_en, ph_bt_sw = next_phandles(dts, 4)
+
+    anchor_re = r'(\t\t\tts-active-state \{\n[\s\S]*?\t\t\t\};)'
+    bt_pins = f"""\\1
+
+\t\t\tqup-uart11-cts-rts-state {{
+\t\t\t\tpins = "gpio48", "gpio49";
+\t\t\t\tfunction = "qup1_se4";
+\t\t\t\tdrive-strength = <0x02>;
+\t\t\t\tbias-pull-down;
+\t\t\t\tphandle = <{ph_u11_cr}>;
+\t\t\t}};
+
+\t\t\tqup-uart11-default-state {{
+\t\t\t\tpins = "gpio50", "gpio51";
+\t\t\t\tfunction = "qup1_se4";
+\t\t\t\tdrive-strength = <0x02>;
+\t\t\t\tbias-pull-up;
+\t\t\t\tphandle = <{ph_u11_def}>;
+\t\t\t}};
+
+\t\t\tbt-enable-default-state {{
+\t\t\t\tpins = "gpio53";
+\t\t\t\tfunction = "gpio";
+\t\t\t\toutput-low;
+\t\t\t\tbias-disable;
+\t\t\t\tphandle = <{ph_bt_en}>;
+\t\t\t}};
+
+\t\t\tbt-sw-ctrl-state {{
+\t\t\t\tpins = "gpio45";
+\t\t\t\tfunction = "gpio";
+\t\t\t\tbias-pull-down;
+\t\t\t\tphandle = <{ph_bt_sw}>;
+\t\t\t}};"""
+    dts, n = re.subn(anchor_re, bt_pins, dts, count=1, flags=re.M)
+    if n != 1:
+        raise SystemExit("failed to insert BT/uart11 pinctrl states under pinctrl@f100000")
+
+    uart11_node = f"""\t\t\tserial@890000 {{
+\t\t\t\tcompatible = "qcom,geni-uart";
+\t\t\t\treg = <0x00890000 0x00004000>;
+\t\t\t\tinterrupts = <0x00 0x24a 0x04>;
+\t\t\t\tclocks = <{gcc_ph} 0x6a>;
+\t\t\t\tclock-names = "se";
+\t\t\t\tinterconnects = <{clk_virt_ph} 0x01 0x07 {clk_virt_ph} 0x03 0x07 {gem_noc_ph} 0x02 0x03 {cnoc_cfg_ph} 0x12 0x03>;
+\t\t\t\tinterconnect-names = "qup-core", "qup-config";
+\t\t\t\tpinctrl-0 = <{ph_u11_def} {ph_u11_cr}>;
+\t\t\t\tpinctrl-names = "default";
+\t\t\t\tstatus = "okay";
+
+\t\t\t\tbluetooth {{
+\t\t\t\t\tcompatible = "qcom,wcn6750-bt";
+\t\t\t\t\tpinctrl-0 = <{ph_bt_en} {ph_bt_sw}>;
+\t\t\t\t\tpinctrl-names = "default";
+\t\t\t\t\tenable-gpios = <{tlmm_ph} 0x35 0x00>;
+\t\t\t\t\tswctrl-gpios = <{tlmm_ph} 0x2d 0x00>;
+\t\t\t\t\tvddio-supply = <{l7b_ph}>;
+\t\t\t\t\tvddaon-supply = <{s3b_ph}>;
+\t\t\t\t\tvddbtcxmx-supply = <{s3b_ph}>;
+\t\t\t\t\tvddrfacmn-supply = <{s3b_ph}>;
+\t\t\t\t\tvddrfa0p8-supply = <{s3b_ph}>;
+\t\t\t\t\tvddrfa1p7-supply = <{s1b_ph}>;
+\t\t\t\t\tvddrfa1p2-supply = <{s2b_ph}>;
+\t\t\t\t\tvddrfa2p2-supply = <{pm3001a_ph}>;
+\t\t\t\t\tmax-speed = <0x30d400>;
+\t\t\t\t}};
+\t\t\t}};
+
+"""
+    dts, n = re.subn(r'(\t\tgeniqup@8c0000 \{[\s\S]*?)(\t\t\ti2c@898000 \{)', r'\1' + uart11_node + r'\2', dts, count=1)
+    if n != 1:
+        raise SystemExit("failed to insert serial@890000 inside geniqup@8c0000")
+    dts = dts.replace('"/soc/qcom,qupv3_1_geni_se@8c0000/qcom,qup_uart@890000"', '"/soc/geniqup@8c0000/serial@890000"')
+    return dts
+
+
 def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.Path, out_dtb: pathlib.Path | None) -> None:
     raw = stock_vboot_path.read_bytes()
     stock = lzma.decompress(raw) if stock_vboot_path.suffix == ".xz" else raw
@@ -1695,6 +1789,7 @@ def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.P
         dts = patch_touch(dts)
         dts = patch_audio_i2c(dts)
         dts = patch_pmic_glink(dts)
+        dts = patch_bluetooth(dts)
 
         patched_dts.write_text(dts)
         subprocess.check_call(["dtc", "-q", "-@", "-I", "dts", "-O", "dtb", "-o", str(patched_dtb), str(patched_dts)])

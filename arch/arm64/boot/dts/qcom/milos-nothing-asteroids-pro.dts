@@ -83,6 +83,18 @@
 		enable-active-high;
 		regulator-boot-on;
 	};
+
+	pm3001a_s1j: regulator-pm3001a-s1j {
+		compatible = "regulator-fixed";
+		regulator-name = "pm3001a_s1j";
+		regulator-min-microvolt = <2200000>;
+		regulator-max-microvolt = <2200000>;
+		startup-delay-us = <1000>;
+		gpio = <&pmr735b_gpios 1 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		regulator-always-on;
+		regulator-boot-on;
+	};
 };
 
 &apps_rsc {
@@ -167,6 +179,19 @@
 			drive-strength = <8>;
 			bias-disable;
 		};
+	};
+
+	bt_en_default: bt-enable-default-state {
+		pins = "gpio53";
+		function = "gpio";
+		output-low;
+		bias-disable;
+	};
+
+	bt_sw_ctrl: bt-sw-ctrl-state {
+		pins = "gpio45";
+		function = "gpio";
+		bias-pull-down;
 	};
 };
 
@@ -388,5 +413,30 @@
 				sound-dai = <&tfa9873_l>, <&tfa9873_r>;
 			};
 		};
+	};
+};
+
+&uart11 {
+	status = "okay";
+
+	bluetooth {
+		compatible = "qcom,wcn6750-bt";
+
+		pinctrl-0 = <&bt_en_default>, <&bt_sw_ctrl>;
+		pinctrl-names = "default";
+
+		enable-gpios = <&tlmm 53 GPIO_ACTIVE_HIGH>;
+		swctrl-gpios = <&tlmm 45 GPIO_ACTIVE_HIGH>;
+
+		vddio-supply = <&vreg_l7b>;
+		vddaon-supply = <&vreg_s3b>;
+		vddbtcxmx-supply = <&vreg_s3b>;
+		vddrfacmn-supply = <&vreg_s3b>;
+		vddrfa0p8-supply = <&vreg_s3b>;
+		vddrfa1p7-supply = <&vreg_s1b>;
+		vddrfa1p2-supply = <&vreg_s2b>;
+		vddrfa2p2-supply = <&pm3001a_s1j>;
+
+		max-speed = <3200000>;
 	};
 };

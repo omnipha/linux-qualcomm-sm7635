@@ -347,6 +347,27 @@ if [ -d /vendor/firmware_mnt/image ]; then
 	ln -sfn /vendor/firmware_mnt /readonly/vendor/firmware_mnt
 fi
 
+if ! mountpoint -q /vendor/bt_firmware 2>/dev/null; then
+	BT_PART=""
+	for cand in /dev/disk/by-partlabel/bluetooth_b /dev/disk/by-partlabel/bluetooth_a /dev/sde36 /dev/sde7; do
+		if [ -b "$cand" ]; then
+			BT_PART="$cand"
+			break
+		fi
+	done
+	if [ -n "$BT_PART" ]; then
+		mkdir -p /vendor/bt_firmware /lib/firmware/qca /readonly/vendor
+		mount -t vfat -o ro "$BT_PART" /vendor/bt_firmware 2>/dev/null || true
+	fi
+fi
+if [ -d /vendor/bt_firmware/image ]; then
+	mkdir -p /lib/firmware/qca /readonly/vendor
+	for btf in /vendor/bt_firmware/image/*; do
+		[ -e "$btf" ] && ln -sfn "$btf" "/lib/firmware/qca/${btf##*/}"
+	done
+	ln -sfn /vendor/bt_firmware /readonly/vendor/bt_firmware
+fi
+
 if [ ! -s /lib/firmware/tfa98xx.cnt ] && [ -b /dev/sda6 ]; then
 	modprobe erofs 2>/dev/null || true
 	mkdir -p /tmp/.vendor_a_ro
@@ -368,6 +389,36 @@ for m in qmi_helpers qcom_pil_info qcom_common qcom_sysmon qcom_q6v5 qcom_q6v5_p
 		insmod "/lib/modules/$(uname -r)/${m}.ko" 2>/dev/null || true
 	fi
 done
+
+if [ -d /vendor/bt_firmware/image ]; then
+	if [ -d /sys/class/bluetooth/hci0 ] && dmesg | grep -q 'Direct firmware load for qca/msbtfw.*failed'; then
+		modprobe -r hci_uart 2>/dev/null || true
+		sleep 0.2
+		modprobe hci_uart 2>/dev/null || true
+	elif [ ! -d /sys/class/bluetooth/hci0 ]; then
+		modprobe hci_uart 2>/dev/null || true
+	fi
+	i=0
+	while [ "$i" -lt 32 ] && ! dmesg | grep -q 'QCA setup on UART is completed'; do
+		sleep 0.25
+		i=$((i + 1))
+	done
+fi
+if [ -d /sys/class/bluetooth/hci0 ] && command -v btmgmt >/dev/null 2>&1; then
+	if hciconfig hci0 2>/dev/null | grep -q '00:00:00:00:5A:AD'; then
+		h=$(cksum </etc/machine-id 2>/dev/null | cut -d" " -f1)
+		[ -n "$h" ] || h=16468426
+		bt_mac=$(printf '02:76:35:%02x:%02x:%02x' $(((h >> 16) & 255)) $(((h >> 8) & 255)) $(((h & 255) ^ 1)))
+		i=0
+		while [ "$i" -lt 10 ]; do
+			if (sleep 0.5) | timeout 3 btmgmt --index 0 public-addr "$bt_mac" >/dev/null 2>&1; then
+				break
+			fi
+			sleep 0.25
+			i=$((i + 1))
+		done
+	fi
+fi
 
 if command -v amixer >/dev/null 2>&1; then
 	i=0
@@ -429,7 +480,7 @@ EOF
 [Unit]
 Description=SM7635 early USB gadget and device setup
 After=local-fs.target systemd-udev-trigger.service
-Before=NetworkManager.service wpa_supplicant.service
+Before=NetworkManager.service wpa_supplicant.service bluetooth.service
 
 [Service]
 Type=oneshot
