@@ -18,6 +18,7 @@ REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 SUITE="${SM7635_DEBIAN_SUITE:-trixie}"
 MIRROR="${SM7635_DEBIAN_MIRROR:-http://deb.debian.org/debian}"
 HOSTNAME_VAL="${SM7635_HOSTNAME:-mb003}"
+TIMEZONE_VAL="${SM7635_TIMEZONE:-Europe/Berlin}"
 OMNIPHA_USER="${SM7635_USER:-omnipha}"
 DEBS_DIR="${SM7635_OMNIPHA_DEBS_DIR:-/home/gregor/phone-second-life-data/mb011/build/omnipha-debs-v16}"
 BUILD_DIR="${SM7635_ROOTFS_BUILD_DIR:-/mnt/sd512/relocated/home_gregor_sm7635-build}"
@@ -77,6 +78,10 @@ configure_base_system() {
 	local root="$1"
 
 	echo "${HOSTNAME_VAL}" | sudo -n tee "${root}/etc/hostname" >/dev/null
+	if [ -e "${root}/usr/share/zoneinfo/${TIMEZONE_VAL}" ]; then
+		sudo -n ln -sf "/usr/share/zoneinfo/${TIMEZONE_VAL}" "${root}/etc/localtime"
+		echo "${TIMEZONE_VAL}" | sudo -n tee "${root}/etc/timezone" >/dev/null
+	fi
 	sudo -n tee "${root}/etc/hosts" >/dev/null <<EOF
 127.0.0.1	localhost
 127.0.1.1	${HOSTNAME_VAL}
@@ -255,13 +260,30 @@ configure_sm7635_services() {
 
 	sudo -n mkdir -p "${root}/usr/local/sbin" "${root}/etc/NetworkManager/conf.d" \
 		"${root}/etc/systemd/journald.conf.d" "${root}/etc/systemd/network" \
-		"${root}/var/log/journal"
+		"${root}/etc/udev/rules.d" "${root}/var/log/journal"
 	sudo -n tee "${root}/etc/systemd/network/10-usb0-gadget.link" >/dev/null <<'EOF'
 [Match]
 OriginalName=usb0
 
 [Link]
 NamePolicy=keep kernel
+EOF
+	sudo -n tee "${root}/etc/systemd/network/10-sm7635-wlan.link" >/dev/null <<'EOF'
+[Match]
+OriginalName=wlan0
+
+[Link]
+NamePolicy=keep kernel
+EOF
+	sudo -n tee "${root}/etc/udev/rules.d/80-sm7635-wlan-mac.rules" >/dev/null <<'EOF'
+ACTION=="add", SUBSYSTEM=="net", KERNEL=="wlan*", ATTR{address}=="00:00:00:00:00:00", RUN+="/bin/sh -c 'h=$(cksum </etc/machine-id | cut -d\" \" -f1); ip link set dev %k address $(printf 02:76:35:%02x:%02x:%02x $(((h>>16)&255)) $(((h>>8)&255)) $((h&255)))'"
+EOF
+	sudo -n tee "${root}/etc/NetworkManager/conf.d/20-wifi-mac.conf" >/dev/null <<'EOF'
+[device]
+wifi.scan-rand-mac-address=no
+
+[connection]
+wifi.cloned-mac-address=preserve
 EOF
 	sudo -n cp "${REPO_ROOT}/Documentation/nothing-asteroids-pro/gadget-setup.sh" "${root}/usr/local/sbin/sm7635-gadget-setup.sh"
 	sudo -n cp "${REPO_ROOT}/Documentation/nothing-asteroids-pro/reboot-fastboot" "${root}/usr/local/sbin/sm7635-reboot-bootloader"
@@ -406,13 +428,6 @@ EOF
 	sudo -n tee "${root}/etc/NetworkManager/conf.d/10-unmanaged-usb.conf" >/dev/null <<'EOF'
 [keyfile]
 unmanaged-devices=interface-name:usb*;interface-name:ncm*;interface-name:rndis*;interface-name:enx*
-EOF
-	sudo -n tee "${root}/etc/NetworkManager/conf.d/20-wifi-mac.conf" >/dev/null <<'EOF'
-[device]
-wifi.scan-rand-mac-address=no
-
-[connection]
-wifi.cloned-mac-address=stable
 EOF
 	sudo -n tee "${root}/etc/systemd/journald.conf.d/99-sm7635-persistent.conf" >/dev/null <<'EOF'
 [Journal]
