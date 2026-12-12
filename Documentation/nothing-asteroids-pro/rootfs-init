@@ -1,0 +1,188 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Persistent ext4 rootfs PID 1 init for Nothing Phone (3a) Pro (SM7635 / mb003).
+# Synced onto /dev/sda13 (userdata) and entered via switch_root from initramfs.
+set -u
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export HOME=/root
+export TERM=vt100
+
+if [ -x /bin/busybox ]; then
+	for _app in $(/bin/busybox --list 2>/dev/null); do
+		[ -e "/bin/$_app" ] || [ -e "/sbin/$_app" ] || \
+			[ -e "/usr/bin/$_app" ] || [ -e "/usr/sbin/$_app" ] || \
+			ln -sf /bin/busybox "/bin/$_app" 2>/dev/null || true
+	done
+fi
+
+mkdir -p /proc /sys /dev /dev/pts /run /etc /tmp /var/run /root/.ssh /etc/dropbear
+mountpoint -q /proc 2>/dev/null || mount -t proc proc /proc 2>/dev/null || true
+mountpoint -q /sys 2>/dev/null || mount -t sysfs sysfs /sys 2>/dev/null || true
+mountpoint -q /dev 2>/dev/null || mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+mkdir -p /dev/pts /sys/kernel/config /sys/fs/pstore /sys/kernel/debug
+mountpoint -q /dev/pts 2>/dev/null || mount -t devpts devpts /dev/pts 2>/dev/null || true
+mountpoint -q /sys/kernel/config 2>/dev/null || mount -t configfs configfs /sys/kernel/config 2>/dev/null || true
+mountpoint -q /sys/fs/pstore 2>/dev/null || mount -t pstore pstore /sys/fs/pstore 2>/dev/null || true
+mountpoint -q /sys/kernel/debug 2>/dev/null || mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null || true
+mountpoint -q /run 2>/dev/null || mount -t tmpfs tmpfs /run 2>/dev/null || true
+chmod 1777 /tmp 2>/dev/null || true
+chmod 0700 /root /root/.ssh 2>/dev/null || true
+
+log() {
+	printf 'omnipha-root: %s\n' "$*" >/dev/kmsg 2>/dev/null || true
+	[ -c /dev/tty0 ] && printf 'omnipha-root: %s\n' "$*" >/dev/tty0 2>/dev/null || true
+}
+
+hostname mb003-mainline 2>/dev/null || true
+
+# Arm autonomous fastboot return watchdog across switch_root until /run/keep exists.
+watchdog_s=600
+panic_on_no_udc=0
+for arg in $(cat /proc/cmdline 2>/dev/null || true); do
+	case "$arg" in
+		sm7635_watchdog=*) watchdog_s="${arg#sm7635_watchdog=}" ;;
+		reboot_bootloader_after=*) watchdog_s="${arg#reboot_bootloader_after=}" ;;
+		panic_on_no_udc=1) panic_on_no_udc=1 ;;
+	esac
+done
+case "$watchdog_s" in
+	''|*[!0-9]*|0) ;;
+	*)
+		log "persistent watchdog armed for ${watchdog_s}s (touch /run/keep to disarm)"
+		(
+			sleep "$watchdog_s"
+			if [ ! -e /run/keep ]; then
+				log 'watchdog expired without /run/keep; rebooting to bootloader'
+				exec /sbin/reboot-bootloader 2
+			fi
+		) &
+		;;
+esac
+
+if gadget_msg=$(/sbin/gadget-setup.sh 2>&1); then
+	log "USB gadget bound OK (usb0=172.16.42.2/24, ttyGS0): ${gadget_msg}"
+else
+	log "ERROR: gadget-setup failed: ${gadget_msg}"
+	if [ "$panic_on_no_udc" -eq 1 ] && [ -w /proc/sysrq-trigger ]; then
+		sync
+		echo c > /proc/sysrq-trigger 2>/dev/null || true
+	fi
+	sleep 15
+	exec /sbin/reboot-bootloader 2
+fi
+
+DROPBEAR_BIN="/usr/sbin/dropbear"
+[ -x "$DROPBEAR_BIN" ] || DROPBEAR_BIN="/bin/dropbear"
+if [ -x "$DROPBEAR_BIN" ]; then
+	if "$DROPBEAR_BIN" -R -s -g -p 22 >/run/dropbear.log 2>&1; then
+		log "Dropbear SSH started from persistent root ($DROPBEAR_BIN)"
+	else
+		log "ERROR: Failed to start Dropbear ($DROPBEAR_BIN)"
+	fi
+fi
+
+# Mount stock modem firmware read-only and bring up WPSS + WCN6750 WLAN.
+FW_PART=""
+[ -b /dev/sde35 ] && FW_PART=/dev/sde35
+[ -z "$FW_PART" ] && [ -b /dev/sde6 ] && FW_PART=/dev/sde6
+if [ -n "$FW_PART" ]; then
+	mkdir -p /vendor/firmware_mnt /lib/firmware/ath11k/WCN6750/hw1.0 \
+		/readonly/vendor /var/lib/tqftpserv /var/run/wpa_supplicant
+	if mountpoint -q /vendor/firmware_mnt 2>/dev/null || mount -t vfat -o ro "$FW_PART" /vendor/firmware_mnt 2>/dev/null; then
+		log "Mounted stock firmware read-only from $FW_PART"
+		ln -sfn /vendor/firmware_mnt/image/qca6750 /lib/firmware/qca6750
+		ln -sfn /vendor/firmware_mnt/image/qca6750/bdwlan.elf /lib/firmware/ath11k/WCN6750/hw1.0/board.bin
+		ln -sfn /vendor/firmware_mnt/image/qca6750/regdb.bin /lib/firmware/ath11k/WCN6750/hw1.0/regdb.bin
+		for j in /vendor/firmware_mnt/image/*.jsn; do
+			[ -e "$j" ] && ln -sfn "$j" "/lib/firmware/${j##*/}"
+		done
+		ln -sfn /vendor/firmware_mnt /readonly/vendor/firmware_mnt
+	else
+		log "WARN: failed to mount $FW_PART read-only"
+	fi
+fi
+
+[ -x /sbin/pd-mapper ] && /sbin/pd-mapper >/run/pd-mapper.log 2>&1 &
+[ -x /sbin/tqftpserv ] && /sbin/tqftpserv >/run/tqftpserv.log 2>&1 &
+
+MOD_DIR="/lib/modules/$(uname -r)"
+[ -d "$MOD_DIR" ] || MOD_DIR="/lib/modules"
+for m in qmi_helpers.ko qcom_pil_info.ko qcom_common.ko qcom_sysmon.ko qcom_q6v5.ko; do
+	[ -r "$MOD_DIR/$m" ] && insmod "$MOD_DIR/$m" 2>/dev/null || true
+done
+if [ -r "$MOD_DIR/qcom_q6v5_pas.ko" ] && [ -r "$MOD_DIR/ath11k_ahb.ko" ]; then
+	(
+		for m in qcom_q6v5_pas.ko ath11k.ko ath11k_ahb.ko; do
+			[ -r "$MOD_DIR/$m" ] && insmod "$MOD_DIR/$m" >/dev/null 2>&1 || true
+		done
+		for _w in $(seq 1 40); do
+			[ -d /sys/class/net/wlan0 ] && break
+			sleep 0.5
+		done
+		if [ -d /sys/class/net/wlan0 ]; then
+			cur_mac=$(cat /sys/class/net/wlan0/address 2>/dev/null || echo "")
+			if [ -z "$cur_mac" ] || [ "$cur_mac" = "00:00:00:00:00:00" ]; then
+				ser=$(tr -dc '0-9' </sys/devices/soc0/serial_number 2>/dev/null || echo 763503)
+				n=$((ser & 0xffffffff))
+				mac=$(printf '02:00:%02x:%02x:%02x:%02x' $(((n >> 24) & 255)) $(((n >> 16) & 255)) $(((n >> 8) & 255)) $((n & 255)))
+				ip link set dev wlan0 address "$mac" 2>/dev/null || true
+			fi
+			ip link set dev wlan0 up 2>/dev/null || true
+			IW_BIN=$(command -v iw 2>/dev/null || true)
+			[ -n "$IW_BIN" ] && "$IW_BIN" dev wlan0 set power_save off 2>/dev/null || true
+			log "WLAN interface wlan0 ready (phy0, WCN6750)"
+		fi
+	) &
+fi
+
+[ -w /sys/class/graphics/fb0/blank ] && echo 0 >/sys/class/graphics/fb0/blank 2>/dev/null || true
+
+DT_MODEL="Unknown Device"
+[ -r /proc/device-tree/model ] && DT_MODEL=$(tr -d '\0' </proc/device-tree/model)
+KERNEL_REL=$(uname -r)
+KERNEL_VER=$(uname -v)
+CPUS_ON=$(cat /sys/devices/system/cpu/online 2>/dev/null || echo '?')
+ROOT_MNT=$(awk '$2 == "/" {print $1 " (" $3 ")"}' /proc/mounts | tail -n 1)
+FB_NAME=$(cat /sys/class/graphics/fb0/name 2>/dev/null || echo unknown)
+FB_BLANK=$(cat /sys/class/graphics/fb0/blank 2>/dev/null || echo '?')
+TTY_SZ=$(stty -F /dev/tty0 size 2>/dev/null | awk '{print $2 "x" $1}' || echo '67x74')
+
+cat >/etc/motd <<EOF
+===================================================================
+ Omnipha Mainline Linux — Nothing Phone (3a) Pro (SM7635 / mb003)
+ Device:  ${DT_MODEL}
+ Kernel:  ${KERNEL_REL} (${KERNEL_VER})
+ CPUs:    online ${CPUS_ON}
+ Root:    ${ROOT_MNT:-persistent}
+ USB:     18d1:4ee2 (usb0 172.16.42.2/24 + ttyGS0)
+ SSH:     ssh root@172.16.42.2 (key-only Dropbear)
+ Console: /dev/tty0 (${FB_NAME}, blank=${FB_BLANK}, ${TTY_SZ})
+===================================================================
+EOF
+cp /etc/motd /etc/issue 2>/dev/null || true
+
+if [ -c /dev/tty0 ]; then
+	cat /etc/motd >/dev/tty0 2>/dev/null || true
+	(
+		sleep 12
+		if [ -c /dev/tty0 ]; then
+			printf '\n' >/dev/tty0 2>/dev/null || true
+			cat /etc/motd >/dev/tty0 2>/dev/null || true
+		fi
+	) &
+fi
+
+if ! grep -q '^# omnipha-inittab' /etc/inittab 2>/dev/null; then
+	cat >/etc/inittab <<'EOF'
+# omnipha-inittab
+::sysinit:/bin/true
+tty0::respawn:/bin/sh
+ttyGS0::respawn:/bin/sh
+::ctrlaltdel:/sbin/reboot
+::shutdown:/bin/umount -a -r
+EOF
+fi
+
+log "Persistent rootfs ready ($ROOT_MNT, CPUs $CPUS_ON); exec /bin/busybox init"
+exec /bin/busybox init

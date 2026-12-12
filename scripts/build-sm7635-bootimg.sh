@@ -293,7 +293,8 @@ INITRAMFS_SRC="$ROOT/Documentation/nothing-asteroids-pro/initramfs-init"
 GADGET_SRC="$ROOT/Documentation/nothing-asteroids-pro/gadget-setup.sh"
 REBOOT_FB_SRC="$ROOT/Documentation/nothing-asteroids-pro/reboot-fastboot"
 UDHCPC_SRC="$ROOT/Documentation/nothing-asteroids-pro/udhcpc-script"
-for f in "$INITRAMFS_SRC" "$GADGET_SRC" "$REBOOT_FB_SRC" "$UDHCPC_SRC"; do
+ROOTFS_INIT_SRC="$ROOT/Documentation/nothing-asteroids-pro/rootfs-init"
+for f in "$INITRAMFS_SRC" "$GADGET_SRC" "$REBOOT_FB_SRC" "$UDHCPC_SRC" "$ROOTFS_INIT_SRC"; do
 	[ -f "$f" ] || die "missing source file: $f"
 done
 
@@ -321,6 +322,7 @@ for applet in sh ash ip ifconfig ping sleep mount umount mkdir mknod ln cp mv rm
 	ls cat echo printf grep awk sed tr wc head tail uname hostname dmesg ps \
 	kill reboot poweroff sync touch chmod chown setsid cttyhack seq id env \
 	insmod rmmod lsmod modprobe udhcpc basename dirname cut sort mktemp timeout \
+	switch_root chroot mountpoint findfs \
 	pwd find stat sha256sum dd df free uptime date clear reset stty getty login; do
 	ln -sf busybox "$IROOT/bin/$applet"
 done
@@ -384,6 +386,7 @@ install -m 0755 "$INITRAMFS_SRC" "$IROOT/init"
 install -m 0755 "$GADGET_SRC" "$IROOT/sbin/gadget-setup.sh"
 install -m 0755 "$REBOOT_FB_SRC" "$IROOT/sbin/reboot-bootloader"
 install -m 0755 "$UDHCPC_SRC" "$IROOT/sbin/udhcpc-script"
+install -m 0755 "$ROOTFS_INIT_SRC" "$IROOT/sbin/omnipha-root-init"
 
 install -m 0600 "$PUBKEY" "$IROOT/root/.ssh/authorized_keys"
 

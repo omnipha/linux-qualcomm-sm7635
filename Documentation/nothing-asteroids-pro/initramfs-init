@@ -56,13 +56,18 @@ done
 # reboot_bootloader_after=<seconds> (0 disables).
 watchdog_s=600
 panic_on_no_udc=0
+sm7635_root="/dev/sda13"
+sm7635_no_switch=0
 for arg in $(cat /proc/cmdline 2>/dev/null || true); do
 	case "$arg" in
 		sm7635_watchdog=*) watchdog_s="${arg#sm7635_watchdog=}" ;;
 		reboot_bootloader_after=*) watchdog_s="${arg#reboot_bootloader_after=}" ;;
 		panic_on_no_udc=1) panic_on_no_udc=1 ;;
+		sm7635_root=*) sm7635_root="${arg#sm7635_root=}" ;;
+		sm7635_no_switch=1) sm7635_no_switch=1 ;;
 	esac
 done
+WATCHDOG_PID=""
 case "$watchdog_s" in
 	''|*[!0-9]*|0) ;;
 	*)
@@ -74,6 +79,7 @@ case "$watchdog_s" in
 				exec /sbin/reboot-bootloader 2
 			fi
 		) &
+		WATCHDOG_PID=$!
 		;;
 esac
 
@@ -81,6 +87,59 @@ DT_MODEL="Unknown Device"
 [ -r /proc/device-tree/model ] && DT_MODEL=$(tr -d '\0' </proc/device-tree/model)
 KERNEL_REL=$(uname -r)
 KERNEL_VER=$(uname -v)
+
+# Try persistent ext4 rootfs on userdata (/dev/sda13) unless sm7635_no_switch=1.
+if [ "$sm7635_no_switch" -eq 0 ] && [ -n "$sm7635_root" ] && [ -x /bin/switch_root ]; then
+	for _w in $(seq 1 50); do
+		[ -b "$sm7635_root" ] && break
+		sleep 0.1
+	done
+	if [ -b "$sm7635_root" ]; then
+		mkdir -p /newroot
+		if mount -t ext4 -o rw,relatime "$sm7635_root" /newroot 2>/run/root-mount.log; then
+			if [ -x /newroot/bin/busybox ] && [ -x /newroot/bin/sh ] && [ -x /sbin/omnipha-root-init ]; then
+				log "Mounted persistent root $sm7635_root; syncing kernel modules & helpers"
+				mkdir -p "/newroot/lib/modules/${KERNEL_REL}" /newroot/sbin /newroot/bin /newroot/root/.ssh
+				cp -f /lib/modules/*.ko "/newroot/lib/modules/${KERNEL_REL}/" 2>/dev/null || true
+				cp -f /sbin/omnipha-root-init /newroot/sbin/omnipha-root-init
+				cp -f /sbin/gadget-setup.sh /newroot/sbin/gadget-setup.sh
+				cp -f /sbin/reboot-bootloader /newroot/sbin/reboot-bootloader
+				cp -f /sbin/udhcpc-script /newroot/sbin/udhcpc-script
+				[ -x /sbin/pd-mapper ] && cp -f /sbin/pd-mapper /newroot/sbin/pd-mapper
+				[ -x /sbin/tqftpserv ] && cp -f /sbin/tqftpserv /newroot/sbin/tqftpserv
+				cp -f /bin/restart2 /newroot/bin/restart2
+				chmod 0755 /newroot/sbin/omnipha-root-init /newroot/sbin/gadget-setup.sh \
+					/newroot/sbin/reboot-bootloader /newroot/sbin/udhcpc-script \
+					/newroot/bin/restart2 2>/dev/null || true
+				if [ ! -s /newroot/root/.ssh/authorized_keys ] && [ -r /root/.ssh/authorized_keys ]; then
+					cp -f /root/.ssh/authorized_keys /newroot/root/.ssh/authorized_keys
+					chmod 0700 /newroot/root /newroot/root/.ssh
+					chmod 0600 /newroot/root/.ssh/authorized_keys
+				fi
+				[ -n "$WATCHDOG_PID" ] && kill "$WATCHDOG_PID" 2>/dev/null || true
+				mkdir -p /newroot/proc /newroot/sys /newroot/dev /newroot/run
+				mount --move /run /newroot/run 2>/dev/null || true
+				mount --move /proc /newroot/proc 2>/dev/null || true
+				mount --move /sys /newroot/sys 2>/dev/null || true
+				mount --move /dev /newroot/dev 2>/dev/null || true
+				log "Executing switch_root to $sm7635_root (/sbin/omnipha-root-init)"
+				exec /bin/switch_root /newroot /sbin/omnipha-root-init || true
+				mount --move /newroot/run /run 2>/dev/null || true
+				mount --move /newroot/proc /proc 2>/dev/null || true
+				mount --move /newroot/sys /sys 2>/dev/null || true
+				mount --move /newroot/dev /dev 2>/dev/null || true
+				log "WARN: switch_root failed; falling back to initramfs"
+			else
+				log "WARN: $sm7635_root missing /bin/busybox or /bin/sh; falling back to initramfs"
+			fi
+			umount /newroot 2>/dev/null || true
+		else
+			log "WARN: mount $sm7635_root failed: $(cat /run/root-mount.log 2>/dev/null || true)"
+		fi
+	else
+		log "WARN: persistent root device $sm7635_root not found after 5s; staying in initramfs"
+	fi
+fi
 
 # Configure and bind USB-C composite gadget (usb0 + ttyGS0).
 if gadget_msg=$(/sbin/gadget-setup.sh 2>&1); then

@@ -269,6 +269,7 @@ for cpio_path, src_rel in [
     ("init", "Documentation/nothing-asteroids-pro/initramfs-init"),
     ("sbin/gadget-setup.sh", "Documentation/nothing-asteroids-pro/gadget-setup.sh"),
     ("sbin/reboot-bootloader", "Documentation/nothing-asteroids-pro/reboot-fastboot"),
+    ("sbin/omnipha-root-init", "Documentation/nothing-asteroids-pro/rootfs-init"),
 ]:
     ok = (cpio_path in entries and stat.S_IMODE(entries[cpio_path]["mode"]) == 0o755
           and entries[cpio_path]["data"] == (root / src_rel).read_bytes())
