@@ -242,3 +242,15 @@
 &wifi {
 	status = "okay";
 };
+
+&gmu {
+	status = "okay";
+};
+
+&gpu {
+	status = "okay";
+};
+
+&gpu_zap {
+	firmware-name = "qcom/gen80300_zap.mbn";
+};

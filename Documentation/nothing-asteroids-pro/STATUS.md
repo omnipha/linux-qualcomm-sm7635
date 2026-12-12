@@ -5,14 +5,14 @@ Measured status for the Nothing Phone (3a) Pro (`nothing-asteroids-pro`, model `
 ## Verified Baseline
 
 - **Date measured:** `2026-12-12`
-- **Repository commit:** `d5a29bc32` + `#14` Debian 13 userspace updates (`omnipha/linux-qualcomm-sm7635`, `main`)
-- **Running kernel:** `Linux mb003 7.3.0-gd5a29bc32558 #1 SMP PREEMPT Sat Dec 12 10:40:00 UTC 2026 aarch64 GNU/Linux` (Clang 17.0.6 / LLD 17.0.6)
+- **Repository commit:** `289ccf242` + `#13` Adreno A810 GPU/GMU enablement (`omnipha/linux-qualcomm-sm7635`, `main`)
+- **Running kernel:** `Linux mb003 7.3.0-g289ccf242f9d-dirty #1 SMP PREEMPT Sat Dec 12 10:40:00 UTC 2026 aarch64 GNU/Linux` (Clang 17.0.6 / LLD 17.0.6)
 - **Flashed images (slot `b`, verified via `./scripts/verify-sm7635-bootimg.sh` -> `ALL VERIFICATION CHECKS PASSED`):**
-  - `boot_b` (`out/dist/boot-signed-tail.img`, `100,663,296` B, `console=ttyGS0 console=tty0`): `84c28321b2d95ac680362ad036c4a79aede858ceec9926ea123a90668524da2b` (`Image.gz`: `2b0ddd60ed256fbea83cf775e2f9893878e493440ec49ef1ca0bb8a1f98ffd38`)
-  - `init_boot_b` (`out/dist/init_boot.img`): `0341f67d237d257ac5ca7708c1ef9d7505efe16c8bd0b3aefc68547c0b941cd6`
-  - `vendor_boot_b` (`out/dist/vendor_boot-hybrid.img`, `100,663,296` B, built by [`scripts/sm7635_hybrid_dtb.py`](../../scripts/sm7635_hybrid_dtb.py)): `928466a8cafe94d87629f1a6046b3368fee15268b24f3714e1b2a9889e9a17b3`
+  - `boot_b` (`out/dist/boot-signed-tail.img`, `100,663,296` B, `console=ttyGS0 console=tty0`): `32aa118e69f469c65fb32e2e71ff42f1651709f31ace93b261b333749f4a735d` (`Image.gz`: `bf6d70090dab9c73c65715cbbe193c423a4b7751a51be45030ff24cba1506954`)
+  - `init_boot_b` (`out/dist/init_boot.img`): `132e9c567c13265fdcc483697a2ebe33cc3d9045dac422b4029f770691f83c84`
+  - `vendor_boot_b` (`out/dist/vendor_boot-hybrid.img`, `100,663,296` B, built by [`scripts/sm7635_hybrid_dtb.py`](../../scripts/sm7635_hybrid_dtb.py)): `39ac0647faebb455ae4ea850f2665dd1693cd9066db8287a65a73d62ab6e5d61`
   - `dtbo_b` (`out/dist/dtbo-swap-65.img`, `25,165,824` B): `08edc66d670058f11e9a09b0465cdac6fd9b326fdf8fa6e90b831c11711c7844`
-- **DTB host check (`milos-nothing-asteroids-pro.dtb`):** `5b862c30f049ef13e89986202c835ed612a047d008e520c96b5c201806afd0bb`
+- **DTB host check (`milos-nothing-asteroids-pro.dtb`):** `00fa70b755808968b2356f067c745dcc05d0c1992e910efc780b500cec2e71`
 
 ## Subsystem Matrix (`mb003`, `7.3.0-gd90fa96182b2`)
 
@@ -31,4 +31,4 @@ Measured status for the Nothing Phone (3a) Pro (`nothing-asteroids-pro`, model `
 | Persistent Rootfs (`userdata` `/dev/sda13`) | Working (`#12`) | `ext4` rootfs (`220.3G`, UUID `874748ee-de38-405a-8d1b-7e7325177af3`) mounted `rw` in `initramfs-init` -> `switch_root` to Debian `systemd` (`/sbin/init`); `sm7635-watchdog` (`sm7635_watchdog=600`) and `/sbin/reboot-bootloader` preserved across `switch_root` |
 | Userspace (`Debian 13 trixie` + Omnipha `keel` / `deck` / `rudder`) | Working (`#14`, awaiting physical panel photo) | Built via `scripts/build-sm7635-debian-rootfs.sh` (`tar.gz` `c9afd3e3...`); cold reboot to `systemd` + OpenSSH `usb0` (`172.16.42.2`) in `+13 s` (`0` failed systemd units); `keel 0.59.0-1omnipha7` (`WLR_RENDERER=pixman`, `LIBGL_ALWAYS_SOFTWARE=1`, `GSK_RENDERER=cairo`, `DSI-1 1080x2392@120Hz scale 2`), `deck 0.59.0-1omnipha5` (`--unlocked`, no PIN), `rudder 0.59.0-1omnipha6` (`sm.puri.OSK0`) verified via `grim`; `wlan0` (`ath11k_ahb`) + `nmcli dev wifi list` (14 BSSs) active inside Debian; zero upstream `phosh`/`phoc`/`squeekboard`/`stevia` |
 | Touchscreen (`focaltech,fts_ts`) | Missing (`#15`) | `spi@a80000` (`focaltech@0`, `focaltech,fts_ts`) not enabled/bound; `/dev/input` has power/volume keys only |
-| Adreno GPU (`#13`) | Open (`#13`) | `0794b80b6` reverted in `d5a29bc32` after `3da0000.iommu` `SID 1` external abort in `arm_smmu_write_sme+0x100`; next fix: replace `syscon@3d64000` + drop protected `SID 1` |
+| Adreno A810 GPU & GMU (`#13`) | Working (kernel / DRM `#13`) | `CONFIG_SM_GPUCC_MILOS=y` + `gxclkctl@3d64000` (replacing stock `syscon@3d64000`) + `adreno_smmu@3da0000` (`SID 0` GPU, `SID 5` GMU; TZ-protected `SID 1` omitted) + `gmu@3d6c000` + `gpu@3d00000` (`0x44010000`); `msm_dpu` binds `3d00000.gpu`, exposes `/dev/dri/renderD128`, loads `qcom/gen80300_sqe.fw` + `qcom/gen80300_gmu.bin` (`v5.1.18`), ticks live `MSM_PARAM_TIMESTAMP`, exposes `devfreq` (`264–1150 MHz`), and retires a `CP_NOP` `DRM_IOCTL_MSM_GEM_SUBMIT` + `WAIT_FENCE` in `5.00 ms` with `FAULTS=0` (note Debian 13 `trixie` Mesa `25.0.7` predates `0x44010000` freedreno support, so `keel`/`deck` keep `pixman` until newer Mesa) |

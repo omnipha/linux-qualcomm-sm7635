@@ -201,6 +201,15 @@ struct msm_drm_private {
 	 * @fault_stall_lock.
 	 */
 	bool stall_enabled;
+
+	/**
+	 * @client_setup_task:
+	 *
+	 * Task currently executing in-kernel drm_client_setup(), used to avoid
+	 * triggering early GPU firmware loads from fbdev client open before
+	 * userspace/rootfs is ready.
+	 */
+	struct task_struct *client_setup_task;
 };
 
 const struct msm_format *mdp_get_format(struct msm_kms *kms, uint32_t format, uint64_t modifier);

@@ -9,6 +9,7 @@
 #include <linux/fault-inject.h>
 #include <linux/debugfs.h>
 #include <linux/of_address.h>
+#include <linux/sched.h>
 #include <linux/uaccess.h>
 
 #include <drm/drm_drv.h>
@@ -265,10 +266,16 @@ static int context_init(struct drm_device *dev, struct drm_file *file)
 
 static int msm_open(struct drm_device *dev, struct drm_file *file)
 {
-	/* For now, load gpu on open.. to avoid the requirement of having
-	 * firmware in the initrd.
+	struct msm_drm_private *priv = dev->dev_private;
+
+	/*
+	 * Load GPU firmware on the first userspace open rather than during
+	 * in-kernel DRM client setup (e.g. fbdev) or kernel-thread opens,
+	 * which can run before rootfs /lib/firmware is mounted.
 	 */
-	load_gpu(dev);
+	if (READ_ONCE(priv->client_setup_task) != current &&
+	    !(current->flags & PF_KTHREAD))
+		load_gpu(dev);
 
 	return context_init(dev, file);
 }

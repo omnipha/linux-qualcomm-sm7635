@@ -13,6 +13,7 @@
 #include <drm/drm_drv.h>
 #include <drm/drm_mode_config.h>
 #include <drm/drm_vblank.h>
+#include <linux/sched.h>
 #include <drm/clients/drm_client_setup.h>
 
 #include "disp/msm_disp_snapshot.h"
@@ -384,5 +385,7 @@ void msm_drm_kms_post_init(struct device *dev)
 	struct drm_device *ddev = priv->dev;
 
 	drm_kms_helper_poll_init(ddev);
+	WRITE_ONCE(priv->client_setup_task, current);
 	drm_client_setup(ddev, NULL);
+	WRITE_ONCE(priv->client_setup_task, NULL);
 }
