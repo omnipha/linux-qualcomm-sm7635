@@ -2244,6 +2244,61 @@ def patch_nfc(dts: str) -> str:
     return dts
 
 
+def patch_i2c8(dts: str) -> str:
+    """Enable i2c@884000 (i2c8) for AAC RichTap RT6010 haptic controller @ 0x5f."""
+    gcc_ph = get_phandle(dts, r'^\t\tclock-controller@100000 \{$')
+    clk_virt_ph = get_phandle(dts, r'^\t\tinterconnect@0 \{$')
+    mc_virt_ph = get_phandle(dts, r'^\t\tinterconnect@1 \{$')
+    cnoc_cfg_ph = get_phandle(dts, r'^\t\tinterconnect@1600000 \{$')
+    aggre1_noc_ph = get_phandle(dts, r'^\t\tinterconnect@16E0000 \{$')
+    gem_noc_ph = get_phandle(dts, r'^\t\tinterconnect@24100000 \{$')
+    gpi1_ph = get_phandle(dts, r'^\t\tdma-controller@800000 \{$')
+    (ph_i2c8_dc,) = next_phandles(dts, 1)
+
+    anchor_re = r'(\t\t\tqup-i2c1-data-clk-state \{\n[\s\S]*?\t\t\t\};)'
+    pinctrl_extra = f"""\\1
+
+\t\t\tqup-i2c8-data-clk-state {{
+\t\t\t\tpins = "gpio36", "gpio37";
+\t\t\t\tfunction = "qup1_se1";
+\t\t\t\tdrive-strength = <0x02>;
+\t\t\t\tbias-pull-up;
+\t\t\t\tphandle = <{ph_i2c8_dc}>;
+\t\t\t}};"""
+    dts, n = re.subn(anchor_re, pinctrl_extra, dts, count=1, flags=re.M)
+    if n != 1:
+        raise SystemExit("failed to insert qup-i2c8-data-clk-state")
+
+    i2c8_node = f"""\t\t\ti2c@884000 {{
+\t\t\t\tcompatible = "qcom,geni-i2c";
+\t\t\t\treg = <0x00884000 0x00004000>;
+\t\t\t\tinterrupts = <0x00 0x247 0x04>;
+\t\t\t\tclocks = <{gcc_ph} 0x64>;
+\t\t\t\tclock-names = "se";
+\t\t\t\tinterconnects = <{clk_virt_ph} 0x01 0x07 {clk_virt_ph} 0x03 0x07 {gem_noc_ph} 0x02 0x03 {cnoc_cfg_ph} 0x12 0x03 {aggre1_noc_ph} 0x00 0x07 {mc_virt_ph} 0x01 0x07>;
+\t\t\t\tinterconnect-names = "qup-core", "qup-config", "qup-memory";
+\t\t\t\tdmas = <{gpi1_ph} 0x00 0x01 0x03 {gpi1_ph} 0x01 0x01 0x03>;
+\t\t\t\tdma-names = "tx", "rx";
+\t\t\t\tpinctrl-0 = <{ph_i2c8_dc}>;
+\t\t\t\tpinctrl-names = "default";
+\t\t\t\t#address-cells = <0x01>;
+\t\t\t\t#size-cells = <0x00>;
+\t\t\t\tstatus = "okay";
+\t\t\t}};
+
+"""
+    dts, n = re.subn(
+        r'(\t\tgeniqup@8c0000 \{[\s\S]*?)(\t\t\ti2c@898000 \{)',
+        r'\1' + i2c8_node + r'\2',
+        dts,
+        count=1,
+    )
+    if n != 1:
+        raise SystemExit("failed to insert i2c@884000 inside geniqup@8c0000")
+    dts = dts.replace('"/soc/qcom,qupv3_1_geni_se@8c0000/i2c@884000"', '"/soc/geniqup@8c0000/i2c@884000"')
+    return dts
+
+
 def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.Path, out_dtb: pathlib.Path | None) -> None:
     raw = stock_vboot_path.read_bytes()
     stock = lzma.decompress(raw) if stock_vboot_path.suffix == ".xz" else raw
@@ -2295,6 +2350,7 @@ def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.P
         dts = patch_camera(dts)
         dts = patch_glyph_leds(dts)
         dts = patch_nfc(dts)
+        dts = patch_i2c8(dts)
 
         patched_dts.write_text(dts)
         subprocess.check_call(["dtc", "-q", "-@", "-I", "dts", "-O", "dtb", "-o", str(patched_dtb), str(patched_dts)])
