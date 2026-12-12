@@ -45,3 +45,7 @@ Own stack only: **keel** (compositor, phoc fork), **deck** (shell, phosh fork), 
 - All coordination and progress go through GitHub issues of this repo (comment per measured result: image hash, change, result, commit). Supervisor and worker read and write issues only.
 - No workbook sheets, no per-flash sheets, no files in `phone-second-life` for routine progress. `phone-second-life` is only for a fundamental failure write-up that the owner asks for.
 - Missing subsystem or blocker: open an English issue yourself, no prose, and take it.
+
+## Verified, do not re-test
+- Speaker output (#16): owner-verified audible 2026-12-12. No tone playback on new images; `aplay -l` + dmesg only.
+- Rule: when the owner confirms a function, write "DONE, owner-verified" at the top of its issue and do not repeat the test.
