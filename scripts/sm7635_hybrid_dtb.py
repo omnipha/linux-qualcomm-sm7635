@@ -2179,6 +2179,71 @@ def patch_glyph_leds(dts: str) -> str:
     return dts
 
 
+def patch_nfc(dts: str) -> str:
+    """Enable i2c@a84000 (i2c1) and wire STMicro ST21NFC controller at 0x08."""
+    tlmm_ph = get_phandle(dts, r'^\t\tpinctrl@f100000 \{$')
+    gcc_ph = get_phandle(dts, r'^\t\tclock-controller@100000 \{$')
+    clk_virt_ph = get_phandle(dts, r'^\t\tinterconnect@0 \{$')
+    mc_virt_ph = get_phandle(dts, r'^\t\tinterconnect@1 \{$')
+    cnoc_cfg_ph = get_phandle(dts, r'^\t\tinterconnect@1600000 \{$')
+    aggre2_noc_ph = get_phandle(dts, r'^\t\tinterconnect@1700000 \{$')
+    gem_noc_ph = get_phandle(dts, r'^\t\tinterconnect@24100000 \{$')
+    gpi0_ph = get_phandle(dts, r'^\t\tdma-controller@a00000 \{$')
+    (ph_i2c1_dc,) = next_phandles(dts, 1)
+
+    anchor_re = r'(\t\t\tts-active-state \{\n[\s\S]*?\t\t\t\};)'
+    pinctrl_extra = f"""\\1
+
+\t\t\tqup-i2c1-data-clk-state {{
+\t\t\t\tpins = "gpio4", "gpio5";
+\t\t\t\tfunction = "qup0_se1";
+\t\t\t\tdrive-strength = <0x02>;
+\t\t\t\tbias-pull-up;
+\t\t\t\tphandle = <{ph_i2c1_dc}>;
+\t\t\t}};"""
+    dts, n = re.subn(anchor_re, pinctrl_extra, dts, count=1, flags=re.M)
+    if n != 1:
+        raise SystemExit("failed to insert qup-i2c1-data-clk-state")
+
+    i2c1_node = f"""
+
+\t\t\ti2c@a84000 {{
+\t\t\t\tcompatible = "qcom,geni-i2c";
+\t\t\t\treg = <0x00a84000 0x00004000>;
+\t\t\t\tinterrupts = <0x00 0x209 0x04>;
+\t\t\t\tclocks = <{gcc_ph} 0x52>;
+\t\t\t\tclock-names = "se";
+\t\t\t\tinterconnects = <{clk_virt_ph} 0x00 0x07 {clk_virt_ph} 0x02 0x07 {gem_noc_ph} 0x02 0x03 {cnoc_cfg_ph} 0x11 0x03 {aggre2_noc_ph} 0x02 0x07 {mc_virt_ph} 0x01 0x07>;
+\t\t\t\tinterconnect-names = "qup-core", "qup-config", "qup-memory";
+\t\t\t\tdmas = <{gpi0_ph} 0x00 0x01 0x03 {gpi0_ph} 0x01 0x01 0x03>;
+\t\t\t\tdma-names = "tx", "rx";
+\t\t\t\tpinctrl-0 = <{ph_i2c1_dc}>;
+\t\t\t\tpinctrl-names = "default";
+\t\t\t\t#address-cells = <0x01>;
+\t\t\t\t#size-cells = <0x00>;
+\t\t\t\tstatus = "okay";
+
+\t\t\t\tnfc@8 {{
+\t\t\t\t\tcompatible = "st,st21nfcc-i2c";
+\t\t\t\t\treg = <0x08>;
+\t\t\t\t\tinterrupt-parent = <{tlmm_ph}>;
+\t\t\t\t\tinterrupts = <0x1f 0x04>;
+\t\t\t\t\treset-gpios = <{tlmm_ph} 0x07 0x00>;
+\t\t\t\t}};
+\t\t\t}};"""
+
+    dts, n = re.subn(
+        r'(\t\tgeniqup@ac0000 \{[\s\S]*?\n\t\t\t\};)(\n\t\t\};)',
+        r'\1' + i2c1_node + r'\2',
+        dts,
+        count=1,
+    )
+    if n != 1:
+        raise SystemExit("failed to insert i2c@a84000 inside geniqup@ac0000")
+    dts = dts.replace('"/soc/qcom,qupv3_0_geni_se@ac0000/i2c@a84000"', '"/soc/geniqup@ac0000/i2c@a84000"')
+    return dts
+
+
 def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.Path, out_dtb: pathlib.Path | None) -> None:
     raw = stock_vboot_path.read_bytes()
     stock = lzma.decompress(raw) if stock_vboot_path.suffix == ".xz" else raw
@@ -2229,6 +2294,7 @@ def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.P
         dts = patch_bluetooth(dts)
         dts = patch_camera(dts)
         dts = patch_glyph_leds(dts)
+        dts = patch_nfc(dts)
 
         patched_dts.write_text(dts)
         subprocess.check_call(["dtc", "-q", "-@", "-I", "dts", "-O", "dtb", "-o", str(patched_dtb), str(patched_dts)])

@@ -365,6 +365,18 @@
 	};
 };
 
+&i2c1 {
+	status = "okay";
+
+	nfc@8 {
+		compatible = "st,st21nfcc-i2c";
+		reg = <0x08>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <31 IRQ_TYPE_LEVEL_HIGH>;
+		reset-gpios = <&tlmm 7 GPIO_ACTIVE_HIGH>;
+	};
+};
+
 &gpi_dma1 {
 	status = "okay";
 };
