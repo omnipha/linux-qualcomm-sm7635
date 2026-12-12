@@ -146,6 +146,14 @@ def patch_chosen_and_reserved(dts: str) -> str:
 \t\tcont-splash@e3940000 {{
 \t\t\treg = <0x00 0xe3940000 0x00 0x2b00000>;
 \t\t\tno-map;
+\t\t}};
+
+\t\trmtfs@e1f00000 {{
+\t\t\tcompatible = "qcom,rmtfs-mem";
+\t\t\treg = <0x00 0xe1f00000 0x00 0x280000>;
+\t\t\tno-map;
+\t\t\tqcom,client-id = <0x01>;
+\t\t\tqcom,vmid = <0x0f>;
 \t\t}};"""
     dts = replace_node_block(dts, r'^\t\tramoops_region \{$', ramoops_new)
 

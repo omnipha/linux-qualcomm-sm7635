@@ -164,6 +164,8 @@ install_omnipha_stack() {
 		'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/omnipha-debs/*.deb' >>"${LOG}" 2>&1
 	sudo -n chroot "${root}" /bin/sh -c \
 		'DEBIAN_FRONTEND=noninteractive apt-get install -y -t trixie-backports libgl1-mesa-dri libegl-mesa0 libgbm1 libglx-mesa0 mesa-libgallium' >>"${LOG}" 2>&1
+	sudo -n chroot "${root}" /bin/sh -c \
+		'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends rmtfs qrtr-tools libqmi-utils' >>"${LOG}" 2>&1
 	sudo -n chroot "${root}" apt-get clean >>"${LOG}" 2>&1 || true
 
 	sudo -n umount -R "${root}/dev"
@@ -341,7 +343,7 @@ if [ -d /vendor/firmware_mnt/image ]; then
 	ln -sfn /vendor/firmware_mnt/image/qca6750 /lib/firmware/qca6750
 	ln -sfn /vendor/firmware_mnt/image/qca6750/bdwlan.elf /lib/firmware/ath11k/WCN6750/hw1.0/board.bin
 	ln -sfn /vendor/firmware_mnt/image/qca6750/regdb.bin /lib/firmware/ath11k/WCN6750/hw1.0/regdb.bin
-	for j in /vendor/firmware_mnt/image/*.jsn /vendor/firmware_mnt/image/adsp*; do
+	for j in /vendor/firmware_mnt/image/*.jsn /vendor/firmware_mnt/image/adsp* /vendor/firmware_mnt/image/modem.*; do
 		[ -e "$j" ] && ln -sfn "$j" "/lib/firmware/${j##*/}"
 	done
 	ln -sfn /vendor/firmware_mnt /readonly/vendor/firmware_mnt
@@ -384,11 +386,44 @@ fi
 if [ -x /sbin/tqftpserv ] && ! pgrep -x tqftpserv >/dev/null 2>&1; then
 	nohup /sbin/tqftpserv >/run/tqftpserv.log 2>&1 </dev/null &
 fi
-for m in qmi_helpers qcom_pil_info qcom_common qcom_sysmon qcom_q6v5 qcom_q6v5_pas ath11k ath11k_ahb apr q6prm q6prm-clocks snd-q6apm q6apm-dai q6apm-lpass-dais snd-soc-tfa9873 snd-soc-sc8280xp; do
+for m in qmi_helpers qcom_pil_info qcom_common qcom_sysmon qcom_q6v5 qcom_q6v5_pas rmtfs_mem ath11k ath11k_ahb apr q6prm q6prm-clocks snd-q6apm q6apm-dai q6apm-lpass-dais snd-soc-tfa9873 snd-soc-sc8280xp; do
 	if ! modprobe "${m}" 2>/dev/null && [ -r "/lib/modules/$(uname -r)/${m}.ko" ]; then
 		insmod "/lib/modules/$(uname -r)/${m}.ko" 2>/dev/null || true
 	fi
 done
+
+i=0
+while [ "$i" -lt 10 ] && [ ! -e /dev/qcom_rmtfs_mem1 ]; do
+	sleep 0.1
+	i=$((i + 1))
+done
+if [ -x /usr/bin/rmtfs ] && [ -e /dev/qcom_rmtfs_mem1 ] && [ -e /lib/firmware/modem.mdt ]; then
+	if [ ! -d /run/rmtfs ]; then
+		mkdir -m 0700 -p /run/rmtfs
+		for p in modemst1 modemst2 fsg fsc; do
+			[ -b "/dev/disk/by-partlabel/${p}" ] && dd if="/dev/disk/by-partlabel/${p}" of="/run/rmtfs/${p}" bs=1M status=none 2>/dev/null || true
+		done
+		ln -sfn modemst1 /run/rmtfs/modem_fs1
+		ln -sfn modemst2 /run/rmtfs/modem_fs2
+		ln -sfn fsc      /run/rmtfs/modem_fsc
+		ln -sfn fsg      /run/rmtfs/modem_fsg
+	fi
+	for rp in /sys/class/remoteproc/remoteproc*; do
+		if [ "$(cat "${rp}/name" 2>/dev/null || true)" = "modem" ] && [ "$(cat "${rp}/state" 2>/dev/null || true)" = "offline" ]; then
+			echo start > "${rp}/state" 2>/dev/null || true
+			i=0
+			while [ "$i" -lt 20 ] && [ "$(cat "${rp}/state" 2>/dev/null || true)" != "running" ]; do
+				sleep 0.2
+				i=$((i + 1))
+			done
+			sleep 1
+			break
+		fi
+	done
+	if ! pgrep -x rmtfs >/dev/null 2>&1; then
+		nohup /usr/bin/rmtfs -r -o /run/rmtfs >/run/rmtfs.log 2>&1 </dev/null &
+	fi
+fi
 
 if [ -d /vendor/bt_firmware/image ]; then
 	if [ -d /sys/class/bluetooth/hci0 ] && dmesg | grep -q 'Direct firmware load for qca/msbtfw.*failed'; then
@@ -510,6 +545,8 @@ EOF
 	sudo -n mkdir -p "${root}/etc/systemd/system/sysinit.target.wants" "${root}/etc/systemd/system/multi-user.target.wants"
 	sudo -n ln -sf /etc/systemd/system/sm7635-early-setup.service "${root}/etc/systemd/system/multi-user.target.wants/sm7635-early-setup.service"
 	sudo -n ln -sf /etc/systemd/system/sm7635-watchdog.service "${root}/etc/systemd/system/sysinit.target.wants/sm7635-watchdog.service"
+	sudo -n rm -f "${root}/etc/systemd/system/multi-user.target.wants/qrtr-ns.service" "${root}/etc/systemd/system/multi-user.target.wants/rmtfs.service"
+	sudo -n ln -sf /dev/null "${root}/etc/systemd/system/rmtfs.service"
 
 	sudo -n tee "${root}/etc/NetworkManager/conf.d/10-unmanaged-usb.conf" >/dev/null <<'EOF'
 [keyfile]
