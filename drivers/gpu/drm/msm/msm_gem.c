@@ -676,28 +676,33 @@ void msm_gem_unpin_iova(struct drm_gem_object *obj, struct drm_gpuvm *vm)
 int msm_gem_dumb_create(struct drm_file *file, struct drm_device *dev,
 		struct drm_mode_create_dumb *args)
 {
+	struct msm_drm_private *priv = dev->dev_private;
 	u32 fourcc;
-	u64 pitch_align;
+	u64 pitch_align = 0;
 	int ret;
 
 	/*
 	 * Adreno needs pitch aligned to 32 pixels. Compute the number
 	 * of bytes for a block of 32 pixels at the given color format.
-	 * Use the result as pitch alignment.
+	 * Use the result as pitch alignment. When no GPU device is bound
+	 * (display-only DPU/DSI scanout), keep the exact scanline pitch
+	 * without 32-pixel padding (e.g. 4320 B for 1080px XRGB8888).
 	 */
-	fourcc = drm_driver_color_mode_format(dev, args->bpp);
-	if (fourcc != DRM_FORMAT_INVALID) {
-		const struct drm_format_info *info;
+	if (priv && priv->gpu_pdev) {
+		fourcc = drm_driver_color_mode_format(dev, args->bpp);
+		if (fourcc != DRM_FORMAT_INVALID) {
+			const struct drm_format_info *info;
 
-		info = drm_format_info(fourcc);
-		if (!info)
+			info = drm_format_info(fourcc);
+			if (!info)
+				return -EINVAL;
+			pitch_align = drm_format_info_min_pitch(info, 0, 32);
+		} else {
+			pitch_align = round_up(args->width, 32) * DIV_ROUND_UP(args->bpp, SZ_8);
+		}
+		if (!pitch_align || pitch_align > U32_MAX)
 			return -EINVAL;
-		pitch_align = drm_format_info_min_pitch(info, 0, 32);
-	} else {
-		pitch_align = round_up(args->width, 32) * DIV_ROUND_UP(args->bpp, SZ_8);
 	}
-	if (!pitch_align || pitch_align > U32_MAX)
-		return -EINVAL;
 	ret = drm_mode_size_dumb(dev, args, pitch_align, 0);
 	if (ret)
 		return ret;

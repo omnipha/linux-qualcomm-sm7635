@@ -164,6 +164,16 @@ if vboot_hybrid.exists():
             '"qcom,pmiv0104-eusb2-repeater"',
             "reg = <0x07 0x00>;",
             '"qcom,milos-dwc3"',
+            '"qcom,milos-tlmm"',
+            '"qcom,milos-dispcc"',
+            '"qcom,milos-mdss"',
+            '"qcom,milos-dpu"',
+            '"qcom,milos-dsi-ctrl"',
+            '"qcom,milos-dsi-phy-4nm"',
+            '"nothing,asteroids-pro-rm69220"',
+            '"vddic_1v8_t0"',
+            '"vreg_l9b"',
+            '"vreg_l19b"',
             "mode-bootloader = <0x02>;",
         ]:
             check(f"vendor_boot-hybrid.img DTB #9 contains {marker}", marker in hy_dts)

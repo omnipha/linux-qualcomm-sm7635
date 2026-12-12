@@ -193,14 +193,21 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
         ph_vph,
         ph_rpmhpd,
         ph_opp_tbl,
+        ph_opp_64,
+        ph_opp_128,
+        ph_opp_192,
         ph_opp_256,
+        ph_opp_320,
+        ph_opp_384,
         ph_s1b,
         ph_s2b,
         ph_s3b,
         ph_bob,
         ph_l7b,
+        ph_l9b,
         ph_l17b,
-    ) = next_phandles(dts, 10)
+        ph_l19b,
+    ) = next_phandles(dts, 17)
 
     # Root fixed supply vph_pwr for RPMh regulators
     vph_node = f"""\tregulator-vph-pwr {{
@@ -255,15 +262,30 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
 
 \t\t\t\t\topp-16 {{ opp-level = <0x10>; }};
 \t\t\t\t\topp-56 {{ opp-level = <0x38>; }};
-\t\t\t\t\topp-64 {{ opp-level = <0x40>; }};
-\t\t\t\t\topp-128 {{ opp-level = <0x80>; }};
-\t\t\t\t\topp-192 {{ opp-level = <0xc0>; }};
+\t\t\t\t\topp-64 {{
+\t\t\t\t\t\topp-level = <0x40>;
+\t\t\t\t\t\tphandle = <{ph_opp_64}>;
+\t\t\t\t\t}};
+\t\t\t\t\topp-128 {{
+\t\t\t\t\t\topp-level = <0x80>;
+\t\t\t\t\t\tphandle = <{ph_opp_128}>;
+\t\t\t\t\t}};
+\t\t\t\t\topp-192 {{
+\t\t\t\t\t\topp-level = <0xc0>;
+\t\t\t\t\t\tphandle = <{ph_opp_192}>;
+\t\t\t\t\t}};
 \t\t\t\t\topp-256 {{
 \t\t\t\t\t\topp-level = <0x100>;
 \t\t\t\t\t\tphandle = <{ph_opp_256}>;
 \t\t\t\t\t}};
-\t\t\t\t\topp-320 {{ opp-level = <0x140>; }};
-\t\t\t\t\topp-384 {{ opp-level = <0x180>; }};
+\t\t\t\t\topp-320 {{
+\t\t\t\t\t\topp-level = <0x140>;
+\t\t\t\t\t\tphandle = <{ph_opp_320}>;
+\t\t\t\t\t}};
+\t\t\t\t\topp-384 {{
+\t\t\t\t\t\topp-level = <0x180>;
+\t\t\t\t\t\tphandle = <{ph_opp_384}>;
+\t\t\t\t\t}};
 \t\t\t\t\topp-416 {{ opp-level = <0x1a0>; }};
 \t\t\t\t}};
 \t\t\t}};
@@ -353,12 +375,28 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
 \t\t\t\t\tphandle = <{ph_l7b}>;
 \t\t\t\t}};
 
+\t\t\t\tldo9 {{
+\t\t\t\t\tregulator-name = "vreg_l9b";
+\t\t\t\t\tregulator-min-microvolt = <0x1b7740>;
+\t\t\t\t\tregulator-max-microvolt = <0x1b7740>;
+\t\t\t\t\tregulator-initial-mode = <0x03>;
+\t\t\t\t\tphandle = <{ph_l9b}>;
+\t\t\t\t}};
+
 \t\t\t\tldo17 {{
 \t\t\t\t\tregulator-name = "vreg_l17b";
 \t\t\t\t\tregulator-min-microvolt = <0x2f5d00>;
 \t\t\t\t\tregulator-max-microvolt = <0x2f5d00>;
 \t\t\t\t\tregulator-initial-mode = <0x03>;
 \t\t\t\t\tphandle = <{ph_l17b}>;
+\t\t\t\t}};
+
+\t\t\t\tldo19 {{
+\t\t\t\t\tregulator-name = "vreg_l19b";
+\t\t\t\t\tregulator-min-microvolt = <0x2dc6c0>;
+\t\t\t\t\tregulator-max-microvolt = <0x2dc6c0>;
+\t\t\t\t\tregulator-initial-mode = <0x03>;
+\t\t\t\t\tphandle = <{ph_l19b}>;
 \t\t\t\t}};
 \t\t\t}};
 \t\t}};"""
@@ -469,6 +507,276 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
     return dts
 
 
+def patch_tlmm_and_display(dts: str) -> str:
+    tlmm_ph = get_phandle(dts, r'^\t\tpinctrl@f000000 \{$')
+    pdc_ph = get_phandle(dts, r'^\t\tinterrupt-controller@b220000 \{$')
+    rpmhcc_ph = get_phandle(dts, r'^\t\t\tclock-controller \{$')
+    rpmhpd_ph = get_phandle(dts, r'^\t\t\tpower-controller \{$')
+    opp_64 = get_phandle(dts, r'^\t\t\t\t\topp-64 \{$')
+    opp_128 = get_phandle(dts, r'^\t\t\t\t\topp-128 \{$')
+    opp_192 = get_phandle(dts, r'^\t\t\t\t\topp-192 \{$')
+    opp_256 = get_phandle(dts, r'^\t\t\t\t\topp-256 \{$')
+    opp_320 = get_phandle(dts, r'^\t\t\t\t\topp-320 \{$')
+    opp_384 = get_phandle(dts, r'^\t\t\t\t\topp-384 \{$')
+    gcc_ph = get_phandle(dts, r'^\t\tclock-controller@100000 \{$')
+    gcc_clocks = get_direct_prop(dts, r'^\t\tclock-controller@100000 \{$', "clocks").split()
+    sleep_clk = gcc_clocks[2]
+    smmu_ph = get_phandle(dts, r'^\t\tapps-smmu@15000000 \{$')
+    dispcc_ph = get_phandle(dts, r'^\t\tclock-controller@af00000 \{$')
+    l2b_ph = get_phandle(dts, r'^\t\t\t\tldo2 \{$')
+    l4b_ph = get_phandle(dts, r'^\t\t\t\tldo4 \{$')
+    l9b_ph = get_phandle(dts, r'^\t\t\t\tldo9 \{$')
+    l19b_ph = get_phandle(dts, r'^\t\t\t\tldo19 \{$')
+
+    (
+        ph_vddic,
+        ph_dsi_act,
+        ph_dsi_sus,
+        ph_te_act,
+        ph_te_sus,
+        ph_mdss,
+        ph_dpu_out,
+        ph_mdp_opp,
+        ph_dsi0_in,
+        ph_dsi0_out,
+        ph_dsi_opp,
+        ph_dsi0_phy,
+        ph_panel_in,
+    ) = next_phandles(dts, 13)
+
+    vddic_node = f"""\tregulator-vddic-1v8-t0 {{
+\t\tcompatible = "regulator-fixed";
+\t\tregulator-name = "vddic_1v8_t0";
+\t\tgpio = <{tlmm_ph} 0x6d 0x00>;
+\t\tenable-active-high;
+\t\tregulator-boot-on;
+\t\tphandle = <{ph_vddic}>;
+\t}};
+
+\tsoc {{"""
+    dts, n = re.subn(r'^\tsoc \{$', vddic_node, dts, count=1, flags=re.M)
+    if n != 1:
+        raise SystemExit("failed to insert regulator-vddic-1v8-t0")
+
+    tlmm_hdr_re = (
+        r'^\t\tpinctrl@f000000 \{\n'
+        r'\t\t\tcompatible = "qcom,volcano-pinctrl";\n'
+        r'[\s\S]*?'
+        rf'\t\t\tphandle = <{re.escape(tlmm_ph)}>;$'
+    )
+    tlmm_hdr_new = f"""\t\tpinctrl@f100000 {{
+\t\t\tcompatible = "qcom,milos-tlmm";
+\t\t\treg = <0xf100000 0x300000>;
+\t\t\tinterrupts = <0x00 0xd0 0x04>;
+\t\t\tgpio-controller;
+\t\t\t#gpio-cells = <0x02>;
+\t\t\tinterrupt-controller;
+\t\t\t#interrupt-cells = <0x02>;
+\t\t\tgpio-ranges = <{tlmm_ph} 0x00 0x00 0xa8>;
+\t\t\twakeup-parent = <{pdc_ph}>;
+\t\t\tgpio-reserved-ranges = <0x0d 0x01 0x3f 0x02>;
+\t\t\tphandle = <{tlmm_ph}>;
+
+\t\t\tsde-dsi-active-state {{
+\t\t\t\tpins = "gpio12";
+\t\t\t\tfunction = "gpio";
+\t\t\t\tdrive-strength = <0x08>;
+\t\t\t\tbias-disable;
+\t\t\t\tphandle = <{ph_dsi_act}>;
+\t\t\t}};
+
+\t\t\tsde-dsi-suspend-state {{
+\t\t\t\tpins = "gpio12";
+\t\t\t\tfunction = "gpio";
+\t\t\t\tdrive-strength = <0x02>;
+\t\t\t\tbias-pull-down;
+\t\t\t\tphandle = <{ph_dsi_sus}>;
+\t\t\t}};
+
+\t\t\tsde-te-active-state {{
+\t\t\t\tpins = "gpio129";
+\t\t\t\tfunction = "mdp_vsync";
+\t\t\t\tdrive-strength = <0x02>;
+\t\t\t\tbias-pull-down;
+\t\t\t\tphandle = <{ph_te_act}>;
+\t\t\t}};
+
+\t\t\tsde-te-suspend-state {{
+\t\t\t\tpins = "gpio129";
+\t\t\t\tfunction = "mdp_vsync";
+\t\t\t\tdrive-strength = <0x02>;
+\t\t\t\tbias-pull-down;
+\t\t\t\tphandle = <{ph_te_sus}>;
+\t\t\t}};"""
+    dts, n = re.subn(tlmm_hdr_re, tlmm_hdr_new, dts, count=1, flags=re.M)
+    if n != 1:
+        raise SystemExit("failed to convert pinctrl@f000000 to qcom,milos-tlmm")
+
+    dispcc_new = f"""\t\tclock-controller@af00000 {{
+\t\t\tcompatible = "qcom,milos-dispcc";
+\t\t\treg = <0xaf00000 0x20000>;
+\t\t\tclocks = <{rpmhcc_ph} 0x00 {sleep_clk} {gcc_ph} 0x16 {gcc_ph} 0x17 {ph_dsi0_phy} 0x00 {ph_dsi0_phy} 0x01 0x00 0x00>;
+\t\t\t#clock-cells = <0x01>;
+\t\t\t#reset-cells = <0x01>;
+\t\t\t#power-domain-cells = <0x01>;
+\t\t\tphandle = <{dispcc_ph}>;
+\t\t}};"""
+    dts = replace_node_block(dts, r'^\t\tclock-controller@af00000 \{$', dispcc_new)
+
+    for legacy_re in (
+        r'^\t\tqcom,mdss_dsi_ctrl0@ae94000 \{$',
+        r'^\t\tqcom,mdss_dsi_phy0@ae95500 \{$',
+        r'^\t\tqcom,msm-ext-disp \{$',
+        r'^\t\tqcom,dp_display@ae154000 \{$',
+    ):
+        if re.search(legacy_re, dts, flags=re.M):
+            dts = replace_node_block(dts, legacy_re, "")
+
+    mdss_new = f"""\t\tdisplay-subsystem@ae00000 {{
+\t\t\tcompatible = "qcom,milos-mdss";
+\t\t\treg = <0xae00000 0x1000>;
+\t\t\treg-names = "mdss";
+\t\t\tinterrupts = <0x00 0x53 0x04>;
+\t\t\tclocks = <{dispcc_ph} 0x03 {gcc_ph} 0x18 {dispcc_ph} 0x18>;
+\t\t\tresets = <{dispcc_ph} 0x00>;
+\t\t\tpower-domains = <{dispcc_ph} 0x00>;
+\t\t\tiommus = <{smmu_ph} 0x1c00 0x02>;
+\t\t\tinterrupt-controller;
+\t\t\t#interrupt-cells = <0x01>;
+\t\t\t#address-cells = <0x01>;
+\t\t\t#size-cells = <0x01>;
+\t\t\tranges;
+\t\t\tstatus = "okay";
+\t\t\tphandle = <{ph_mdss}>;
+
+\t\t\tdisplay-controller@ae01000 {{
+\t\t\t\tcompatible = "qcom,milos-dpu";
+\t\t\t\treg = <0xae01000 0x8f000 0xaeb0000 0x3000>;
+\t\t\t\treg-names = "mdp", "vbif";
+\t\t\t\tinterrupts-extended = <{ph_mdss} 0x00>;
+\t\t\t\tclocks = <{gcc_ph} 0x18 {dispcc_ph} 0x03 {dispcc_ph} 0x1b {dispcc_ph} 0x18 {dispcc_ph} 0x22>;
+\t\t\t\tclock-names = "nrt_bus", "iface", "lut", "core", "vsync";
+\t\t\t\tassigned-clocks = <{dispcc_ph} 0x22>;
+\t\t\t\tassigned-clock-rates = <0x124f800>;
+\t\t\t\toperating-points-v2 = <{ph_mdp_opp}>;
+\t\t\t\tpower-domains = <{rpmhpd_ph} 0x00>;
+
+\t\t\t\tports {{
+\t\t\t\t\t#address-cells = <0x01>;
+\t\t\t\t\t#size-cells = <0x00>;
+
+\t\t\t\t\tport@0 {{
+\t\t\t\t\t\treg = <0x00>;
+
+\t\t\t\t\t\tendpoint {{
+\t\t\t\t\t\t\tremote-endpoint = <{ph_dsi0_in}>;
+\t\t\t\t\t\t\tphandle = <{ph_dpu_out}>;
+\t\t\t\t\t\t}};
+\t\t\t\t\t}};
+\t\t\t\t}};
+
+\t\t\t\topp-table {{
+\t\t\t\t\tcompatible = "operating-points-v2";
+\t\t\t\t\tphandle = <{ph_mdp_opp}>;
+
+\t\t\t\t\topp-200000000 {{ opp-hz = /bits/ 64 <200000000>; required-opps = <{opp_64}>; }};
+\t\t\t\t\topp-342000000 {{ opp-hz = /bits/ 64 <342000000>; required-opps = <{opp_128}>; }};
+\t\t\t\t\topp-402000000 {{ opp-hz = /bits/ 64 <402000000>; required-opps = <{opp_192}>; }};
+\t\t\t\t\topp-535000000 {{ opp-hz = /bits/ 64 <535000000>; required-opps = <{opp_256}>; }};
+\t\t\t\t\topp-600000000 {{ opp-hz = /bits/ 64 <600000000>; required-opps = <{opp_320}>; }};
+\t\t\t\t\topp-630000000 {{ opp-hz = /bits/ 64 <630000000>; required-opps = <{opp_384}>; }};
+\t\t\t\t}};
+\t\t\t}};
+
+\t\t\tdsi@ae94000 {{
+\t\t\t\tcompatible = "qcom,milos-dsi-ctrl", "qcom,mdss-dsi-ctrl";
+\t\t\t\treg = <0xae94000 0x1000>;
+\t\t\t\treg-names = "dsi_ctrl";
+\t\t\t\tinterrupts-extended = <{ph_mdss} 0x04>;
+\t\t\t\tclocks = <{dispcc_ph} 0x05 {dispcc_ph} 0x08 {dispcc_ph} 0x1d {dispcc_ph} 0x15 {dispcc_ph} 0x03 {gcc_ph} 0x18>;
+\t\t\t\tclock-names = "byte", "byte_intf", "pixel", "core", "iface", "bus";
+\t\t\t\tassigned-clocks = <{dispcc_ph} 0x06 {dispcc_ph} 0x1e>;
+\t\t\t\tassigned-clock-parents = <{ph_dsi0_phy} 0x00 {ph_dsi0_phy} 0x01>;
+\t\t\t\toperating-points-v2 = <{ph_dsi_opp}>;
+\t\t\t\tpower-domains = <{rpmhpd_ph} 0x00>;
+\t\t\t\tphys = <{ph_dsi0_phy}>;
+\t\t\t\tphy-names = "dsi";
+\t\t\t\tvdda-supply = <{l4b_ph}>;
+\t\t\t\t#address-cells = <0x01>;
+\t\t\t\t#size-cells = <0x00>;
+\t\t\t\tstatus = "okay";
+
+\t\t\t\tpanel@0 {{
+\t\t\t\t\tcompatible = "nothing,asteroids-pro-rm69220", "raydium,rm69220";
+\t\t\t\t\treg = <0x00>;
+\t\t\t\t\treset-gpios = <{tlmm_ph} 0x0c 0x01>;
+\t\t\t\t\tvddio-supply = <{l9b_ph}>;
+\t\t\t\t\tvddic-supply = <{ph_vddic}>;
+\t\t\t\t\tvci-supply = <{l19b_ph}>;
+\t\t\t\t\tpinctrl-0 = <{ph_dsi_act} {ph_te_act}>;
+\t\t\t\t\tpinctrl-1 = <{ph_dsi_sus} {ph_te_sus}>;
+\t\t\t\t\tpinctrl-names = "default", "sleep";
+
+\t\t\t\t\tport {{
+\t\t\t\t\t\tendpoint {{
+\t\t\t\t\t\t\tremote-endpoint = <{ph_dsi0_out}>;
+\t\t\t\t\t\t\tphandle = <{ph_panel_in}>;
+\t\t\t\t\t\t}};
+\t\t\t\t\t}};
+\t\t\t\t}};
+
+\t\t\t\tports {{
+\t\t\t\t\t#address-cells = <0x01>;
+\t\t\t\t\t#size-cells = <0x00>;
+
+\t\t\t\t\tport@0 {{
+\t\t\t\t\t\treg = <0x00>;
+
+\t\t\t\t\t\tendpoint {{
+\t\t\t\t\t\t\tremote-endpoint = <{ph_dpu_out}>;
+\t\t\t\t\t\t\tphandle = <{ph_dsi0_in}>;
+\t\t\t\t\t\t}};
+\t\t\t\t\t}};
+
+\t\t\t\t\tport@1 {{
+\t\t\t\t\t\treg = <0x01>;
+
+\t\t\t\t\t\tendpoint {{
+\t\t\t\t\t\t\tremote-endpoint = <{ph_panel_in}>;
+\t\t\t\t\t\t\tdata-lanes = <0x00 0x01 0x02 0x03>;
+\t\t\t\t\t\t\tphandle = <{ph_dsi0_out}>;
+\t\t\t\t\t\t}};
+\t\t\t\t\t}};
+\t\t\t\t}};
+
+\t\t\t\topp-table {{
+\t\t\t\t\tcompatible = "operating-points-v2";
+\t\t\t\t\tphandle = <{ph_dsi_opp}>;
+
+\t\t\t\t\topp-187500000 {{ opp-hz = /bits/ 64 <187500000>; required-opps = <{opp_64}>; }};
+\t\t\t\t\topp-300000000 {{ opp-hz = /bits/ 64 <300000000>; required-opps = <{opp_128}>; }};
+\t\t\t\t\topp-358000000 {{ opp-hz = /bits/ 64 <358000000>; required-opps = <{opp_192}>; }};
+\t\t\t\t}};
+\t\t\t}};
+
+\t\t\tphy@ae95000 {{
+\t\t\t\tcompatible = "qcom,milos-dsi-phy-4nm";
+\t\t\t\treg = <0xae95000 0x200 0xae95200 0x300 0xae95500 0x400>;
+\t\t\t\treg-names = "dsi_phy", "dsi_phy_lane", "dsi_pll";
+\t\t\t\tclocks = <{dispcc_ph} 0x03 {rpmhcc_ph} 0x00>;
+\t\t\t\tclock-names = "iface", "ref";
+\t\t\t\tvdds-supply = <{l2b_ph}>;
+\t\t\t\t#clock-cells = <0x01>;
+\t\t\t\t#phy-cells = <0x00>;
+\t\t\t\tstatus = "okay";
+\t\t\t\tphandle = <{ph_dsi0_phy}>;
+\t\t\t}};
+\t\t}};"""
+    dts = replace_node_block(dts, r'^\t\tqcom,mdss_mdp@ae00000 \{$', mdss_new)
+    dts = dts.replace('"/soc/pinctrl@f000000', '"/soc/pinctrl@f100000')
+    return dts
+
+
 def patch_reboot_reason(dts: str) -> str:
     nvmem_cell = get_direct_prop(dts, r'^\t\treboot_reason \{$', "nvmem-cells")
     rbm_new = f"""\t\treboot_reason {{
@@ -518,6 +826,7 @@ def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.P
 
         dts = patch_chosen_and_reserved(dts)
         dts = patch_rpmh_gcc_smmu_usb(dts)
+        dts = patch_tlmm_and_display(dts)
         dts = patch_reboot_reason(dts)
 
         patched_dts.write_text(dts)

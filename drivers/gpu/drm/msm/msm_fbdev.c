@@ -108,7 +108,8 @@ int msm_fbdev_driver_fbdev_probe(struct drm_fb_helper *helper,
 	fourcc = drm_mode_legacy_fb_format(sizes->surface_bpp, sizes->surface_depth);
 	format = drm_get_format_info(dev, fourcc, DRM_FORMAT_MOD_LINEAR);
 	/* adreno needs pitch aligned to 32 pixels: */
-	pitch = drm_format_info_min_pitch(format, 0, ALIGN(sizes->surface_width, 32));
+	pitch = drm_format_info_min_pitch(format, 0,
+			(priv && priv->gpu_pdev) ? ALIGN(sizes->surface_width, 32) : sizes->surface_width);
 	size = ALIGN(pitch * sizes->surface_height, PAGE_SIZE);
 
 	/* allocate backing bo */

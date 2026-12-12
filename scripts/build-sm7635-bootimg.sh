@@ -43,7 +43,7 @@ if [ -z "$PUBKEY" ]; then
 	fi
 fi
 
-DEFAULT_CMDLINE="earlycon=tty0 console=tty0 console=ttyGS0 ignore_loglevel loglevel=8 printk.time=1 clk_ignore_unused pd_ignore_unused oops=panic panic=60 sm7635_watchdog=600 panic_on_no_udc=1 initcall_blacklist=qnoc_driver_init maxcpus=1"
+DEFAULT_CMDLINE="earlycon=tty0 console=tty0 console=ttyGS0 ignore_loglevel loglevel=8 printk.time=1 clk_ignore_unused pd_ignore_unused consoleblank=0 oops=panic panic=60 sm7635_watchdog=600 panic_on_no_udc=1 initcall_blacklist=qnoc_driver_init maxcpus=1"
 CMDLINE=${CMDLINE:-$DEFAULT_CMDLINE}
 VENDOR_CMDLINE=${VENDOR_CMDLINE:-"$DEFAULT_CMDLINE bootconfig"}
 
@@ -193,6 +193,8 @@ for opt in CONFIG_USB_GADGET CONFIG_CONFIGFS_FS CONFIG_USB_CONFIGFS \
 	CONFIG_USB_DWC3 CONFIG_USB_DWC3_QCOM \
 	CONFIG_PHY_SNPS_EUSB2 CONFIG_PHY_QCOM_EUSB2_REPEATER \
 	CONFIG_DRM_SIMPLEDRM CONFIG_DRM_FBDEV_EMULATION \
+	CONFIG_DRM_MSM CONFIG_SM_DISPCC_MILOS \
+	CONFIG_BACKLIGHT_CLASS_DEVICE CONFIG_DRM_PANEL_RAYDIUM_RM69220 \
 	CONFIG_VT CONFIG_VT_CONSOLE CONFIG_FRAMEBUFFER_CONSOLE \
 	CONFIG_FONT_TER16x32 CONFIG_PSTORE CONFIG_PSTORE_RAM \
 	CONFIG_PSTORE_CONSOLE CONFIG_NVMEM_REBOOT_MODE \

@@ -1908,11 +1908,22 @@ static int dsi_populate_dsc_params(struct msm_dsi_host *msm_host, struct drm_dsc
 	drm_dsc_set_const_params(dsc);
 	drm_dsc_set_rc_buf_thresh(dsc);
 
-	/* DPU supports only pre-SCR panels */
-	ret = drm_dsc_setup_rc_params(dsc, DRM_DSC_1_1_PRE_SCR);
-	if (ret) {
-		DRM_DEV_ERROR(&msm_host->pdev->dev, "could not find DSC RC parameters\n");
-		return ret;
+	{
+		u8 first_line_bpg_offset = dsc->first_line_bpg_offset;
+		enum drm_dsc_params_type params_type = DRM_DSC_1_1_PRE_SCR;
+
+		if (dsc->dsc_version_minor >= 2 && !dsc->native_422 && !dsc->native_420)
+			params_type = DRM_DSC_1_2_444;
+
+		ret = drm_dsc_setup_rc_params(dsc, params_type);
+		if (ret) {
+			DRM_DEV_ERROR(&msm_host->pdev->dev, "could not find DSC RC parameters\n");
+			return ret;
+		}
+
+		/* Preserve panel-specified first_line_bpg_offset if set */
+		if (first_line_bpg_offset)
+			dsc->first_line_bpg_offset = first_line_bpg_offset;
 	}
 
 	dsc->initial_scale_value = drm_dsc_initial_scale_value(dsc);
