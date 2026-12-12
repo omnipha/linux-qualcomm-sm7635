@@ -95,17 +95,17 @@ EOF
 		sudo -n chmod 0444 "${root}/etc/machine-id"
 	fi
 
-	# Force pixman/cairo software rendering until #13 GPU/GMU is verified.
-	sudo -n tee "${root}/etc/environment" >/dev/null <<'EOF'
-WLR_RENDERER=pixman
-LIBGL_ALWAYS_SOFTWARE=1
-GSK_RENDERER=cairo
+	# Enable Debian trixie-backports for Mesa >= 26.0 (Adreno 810 / 0x44010000 freedreno)
+	# and configure hardware GLES2 rendering in keel/deck.
+	sudo -n mkdir -p "${root}/etc/apt/sources.list.d" "${root}/etc/environment.d"
+	sudo -n tee "${root}/etc/apt/sources.list.d/trixie-backports.list" >/dev/null <<'EOF'
+deb http://deb.debian.org/debian trixie-backports main non-free-firmware
 EOF
-	sudo -n mkdir -p "${root}/etc/environment.d"
-	sudo -n tee "${root}/etc/environment.d/90-sm7635-pixman.conf" >/dev/null <<'EOF'
-WLR_RENDERER=pixman
-LIBGL_ALWAYS_SOFTWARE=1
-GSK_RENDERER=cairo
+	sudo -n tee "${root}/etc/environment" >/dev/null <<'EOF'
+WLR_RENDERER=gles2
+EOF
+	sudo -n tee "${root}/etc/environment.d/90-sm7635-gpu.conf" >/dev/null <<'EOF'
+WLR_RENDERER=gles2
 EOF
 
 	if ! sudo -n chroot "${root}" id -u "${OMNIPHA_USER}" >/dev/null 2>&1; then
@@ -162,6 +162,8 @@ install_omnipha_stack() {
 	sudo -n chroot "${root}" apt-get update >>"${LOG}" 2>&1
 	sudo -n chroot "${root}" /bin/sh -c \
 		'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/omnipha-debs/*.deb' >>"${LOG}" 2>&1
+	sudo -n chroot "${root}" /bin/sh -c \
+		'DEBIAN_FRONTEND=noninteractive apt-get install -y -t trixie-backports libgl1-mesa-dri libegl-mesa0 libgbm1 libglx-mesa0 mesa-libgallium' >>"${LOG}" 2>&1
 	sudo -n chroot "${root}" apt-get clean >>"${LOG}" 2>&1 || true
 
 	sudo -n umount -R "${root}/dev"
@@ -238,16 +240,14 @@ AllowHybridSleep=no
 EOF
 	sudo -n chroot "${root}" systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target >>"${LOG}" 2>&1 || true
 
-	sudo -n tee "${root}/etc/systemd/system/deck.service.d/10-sm7635-pixman.conf" >/dev/null <<'EOF'
+	sudo -n tee "${root}/etc/systemd/system/deck.service.d/10-sm7635-gpu.conf" >/dev/null <<'EOF'
 [Unit]
 After=systemd-user-sessions.service sm7635-early-setup.service
 Requires=user-runtime-dir@1000.service
 After=user-runtime-dir@1000.service
 
 [Service]
-Environment=WLR_RENDERER=pixman
-Environment=LIBGL_ALWAYS_SOFTWARE=1
-Environment=GSK_RENDERER=cairo
+Environment=WLR_RENDERER=gles2
 EOF
 	sudo -n touch "${root}/var/lib/systemd/linger/${OMNIPHA_USER}"
 	sudo -n chroot "${root}" systemctl disable getty@tty1.service >>"${LOG}" 2>&1 || true
