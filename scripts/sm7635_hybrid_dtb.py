@@ -2565,6 +2565,111 @@ def patch_flash_led(dts: str) -> str:
     return dts
 
 
+def patch_iris(dts: str) -> str:
+    """Replace stock volcano videocc/vidc with mainline qcom,milos-videocc and qcom,milos-iris."""
+    rpmhcc_ph = get_phandle(dts, r'^\t\t\tclock-controller \{$')
+    rpmhpd_ph = get_phandle(dts, r'^\t\t\tpower-controller \{$')
+    opp_64 = get_phandle(dts, r'^\t\t\t\t\topp-64 \{$')
+    opp_128 = get_phandle(dts, r'^\t\t\t\t\topp-128 \{$')
+    opp_192 = get_phandle(dts, r'^\t\t\t\t\topp-192 \{$')
+    opp_256 = get_phandle(dts, r'^\t\t\t\t\topp-256 \{$')
+    opp_384 = get_phandle(dts, r'^\t\t\t\t\topp-384 \{$')
+    gcc_ph = get_phandle(dts, r'^\t\tclock-controller@100000 \{$')
+    gcc_clocks = get_direct_prop(dts, r'^\t\tclock-controller@100000 \{$', "clocks").split()
+    sleep_clk = gcc_clocks[2]
+    smmu_ph = get_phandle(dts, r'^\t\tapps-smmu@15000000 \{$')
+    gem_noc_ph = get_phandle(dts, r'^\t\tinterconnect@24100000 \{$')
+    cnoc_cfg_ph = get_phandle(dts, r'^\t\tinterconnect@1600000 \{$')
+    mmss_noc_ph = get_phandle(dts, r'^\t\tinterconnect@1400000 \{$')
+    mc_virt_ph = get_phandle(dts, r'^\t\tinterconnect@1 \{$')
+    videocc_ph = get_phandle(dts, r'^\t\tclock-controller@aaf0000 \{$')
+    vidc_ph = get_phandle(dts, r'^\t\tqcom,vidc@aa00000 \{$')
+    video_mem_ph = get_phandle(dts, r'^\t\tvideo_region@9d400000 \{$')
+    [ph_iris_opp] = next_phandles(dts, 1)
+
+    for legacy_gdsc in (
+        r'^\t\tqcom,gdsc@aaf804c \{$',
+        r'^\t\tqcom,gdsc@aaf8078 \{$',
+        r'^\t\tqcom,gdsc@aaf80a4 \{$',
+        r'^\t\tqcom,gdsc@aaf80cc \{$',
+        r'^\t\tqcom,gdsc@aaf80f4 \{$',
+        r'^\t\tqcom,gdsc@aaf8120 \{$',
+    ):
+        dts = replace_node_block(dts, legacy_gdsc, "")
+
+    dts = re.sub(
+        r'^\t\tvideo_cc_mvs[01]c?(?:_vpp[01])?_gdsc = "[^"]+";\n',
+        '',
+        dts,
+        flags=re.M,
+    )
+
+    videocc_new = f"""\t\tclock-controller@aaf0000 {{
+\t\t\tcompatible = "qcom,milos-videocc";
+\t\t\treg = <0x0aaf0000 0x10000>;
+\t\t\tclocks = <{rpmhcc_ph} 0x00 {rpmhcc_ph} 0x01 {sleep_clk} {gcc_ph} 0x9b>;
+\t\t\t#clock-cells = <0x01>;
+\t\t\t#reset-cells = <0x01>;
+\t\t\t#power-domain-cells = <0x01>;
+\t\t\tstatus = "okay";
+\t\t\tphandle = <{videocc_ph}>;
+\t\t}};"""
+    dts = replace_node_block(dts, r'^\t\tclock-controller@aaf0000 \{$', videocc_new)
+
+    iris_new = f"""\t\tvideo-codec@aa00000 {{
+\t\t\tcompatible = "qcom,milos-iris";
+\t\t\treg = <0x0aa00000 0xf0000>;
+\t\t\tclocks = <{gcc_ph} 0x9c {videocc_ph} 0x07 {videocc_ph} 0x03>;
+\t\t\tclock-names = "iface", "core", "vcodec0_core";
+\t\t\tdma-coherent;
+\t\t\tiommus = <{smmu_ph} 0x1960 0x00 {smmu_ph} 0x1967 0x00>;
+\t\t\tinterconnects = <{gem_noc_ph} 0x02 0x03 {cnoc_cfg_ph} 0x19 0x03 {mmss_noc_ph} 0x04 0x07 {mc_virt_ph} 0x01 0x07>;
+\t\t\tinterconnect-names = "cpu-cfg", "video-mem";
+\t\t\tinterrupts = <0x00 0xae 0x04>;
+\t\t\toperating-points-v2 = <{ph_iris_opp}>;
+\t\t\tmemory-region = <{video_mem_ph}>;
+\t\t\tpower-domains = <{videocc_ph} 0x01 {videocc_ph} 0x00 {rpmhpd_ph} 0x00 {rpmhpd_ph} 0x08>;
+\t\t\tpower-domain-names = "venus", "vcodec0", "cx", "mx";
+\t\t\tresets = <{gcc_ph} 0x1a {videocc_ph} 0x02>;
+\t\t\treset-names = "bus", "core";
+\t\t\tstatus = "okay";
+\t\t\tphandle = <{vidc_ph}>;
+
+\t\t\topp-table {{
+\t\t\t\tcompatible = "operating-points-v2";
+\t\t\t\tphandle = <{ph_iris_opp}>;
+
+\t\t\t\topp-240000000 {{
+\t\t\t\t\topp-hz = /bits/ 64 <240000000>;
+\t\t\t\t\trequired-opps = <{opp_64} {opp_128}>;
+\t\t\t\t}};
+
+\t\t\t\topp-338000000 {{
+\t\t\t\t\topp-hz = /bits/ 64 <338000000>;
+\t\t\t\t\trequired-opps = <{opp_128} {opp_128}>;
+\t\t\t\t}};
+
+\t\t\t\topp-366000000 {{
+\t\t\t\t\topp-hz = /bits/ 64 <366000000>;
+\t\t\t\t\trequired-opps = <{opp_192} {opp_128}>;
+\t\t\t\t}};
+
+\t\t\t\topp-444000000 {{
+\t\t\t\t\topp-hz = /bits/ 64 <444000000>;
+\t\t\t\t\trequired-opps = <{opp_256} {opp_192}>;
+\t\t\t\t}};
+
+\t\t\t\topp-552000000 {{
+\t\t\t\t\topp-hz = /bits/ 64 <552000000>;
+\t\t\t\t\trequired-opps = <{opp_384} {opp_256}>;
+\t\t\t\t}};
+\t\t\t}};
+\t\t}};"""
+    dts = replace_node_block(dts, r'^\t\tqcom,vidc@aa00000 \{$', iris_new)
+    dts = dts.replace('"/soc/qcom,vidc@aa00000"', '"/soc/video-codec@aa00000"')
+    return dts
+
+
 def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.Path, out_dtb: pathlib.Path | None) -> None:
     raw = stock_vboot_path.read_bytes()
     stock = lzma.decompress(raw) if stock_vboot_path.suffix == ".xz" else raw
@@ -2621,6 +2726,7 @@ def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.P
         dts = patch_mpss(dts)
         dts = patch_cdsp(dts)
         dts = patch_flash_led(dts)
+        dts = patch_iris(dts)
 
         patched_dts.write_text(dts)
         subprocess.check_call(["dtc", "-q", "-@", "-I", "dts", "-O", "dtb", "-o", str(patched_dtb), str(patched_dts)])

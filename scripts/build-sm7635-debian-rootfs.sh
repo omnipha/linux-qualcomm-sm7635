@@ -370,11 +370,15 @@ if [ -d /vendor/bt_firmware/image ]; then
 	ln -sfn /vendor/bt_firmware /readonly/vendor/bt_firmware
 fi
 
-if [ ! -s /lib/firmware/tfa98xx.cnt ] && [ -b /dev/sda6 ]; then
+if { [ ! -s /lib/firmware/tfa98xx.cnt ] || [ ! -s /lib/firmware/qcom/vpu/vpu20_p2_gen2_s7.mbn ]; } && [ -b /dev/sda6 ]; then
 	modprobe erofs 2>/dev/null || true
 	mkdir -p /tmp/.vendor_a_ro
 	if mount -o ro,loop,offset=5678039040,sizelimit=1269284864 /dev/sda6 /tmp/.vendor_a_ro 2>/dev/null; then
 		[ -s /tmp/.vendor_a_ro/firmware/tfa98xx.cnt ] && install -m 0644 /tmp/.vendor_a_ro/firmware/tfa98xx.cnt /lib/firmware/tfa98xx.cnt
+		if [ -s /tmp/.vendor_a_ro/firmware/vpu20_2v.mbn ]; then
+			mkdir -p /lib/firmware/qcom/vpu
+			install -m 0644 /tmp/.vendor_a_ro/firmware/vpu20_2v.mbn /lib/firmware/qcom/vpu/vpu20_p2_gen2_s7.mbn
+		fi
 		umount /tmp/.vendor_a_ro 2>/dev/null || true
 	fi
 	rmdir /tmp/.vendor_a_ro 2>/dev/null || true
