@@ -174,6 +174,8 @@ if vboot_hybrid.exists():
             '"vddic_1v8_t0"',
             '"vreg_l9b"',
             '"vreg_l19b"',
+            '"qcom,milos-mmss-noc"',
+            '"mdp0-mem"',
             "mode-bootloader = <0x02>;",
         ]:
             check(f"vendor_boot-hybrid.img DTB #9 contains {marker}", marker in hy_dts)

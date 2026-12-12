@@ -43,7 +43,7 @@ if [ -z "$PUBKEY" ]; then
 	fi
 fi
 
-DEFAULT_CMDLINE="earlycon=tty0 console=tty0 console=ttyGS0 ignore_loglevel loglevel=8 printk.time=1 clk_ignore_unused pd_ignore_unused consoleblank=0 oops=panic panic=60 sm7635_watchdog=600 panic_on_no_udc=1 initcall_blacklist=qnoc_driver_init maxcpus=1"
+DEFAULT_CMDLINE="earlycon=tty0 console=tty0 console=ttyGS0 ignore_loglevel loglevel=8 printk.time=1 clk_ignore_unused pd_ignore_unused consoleblank=0 oops=panic panic=60 sm7635_watchdog=600 panic_on_no_udc=1 maxcpus=1"
 CMDLINE=${CMDLINE:-$DEFAULT_CMDLINE}
 VENDOR_CMDLINE=${VENDOR_CMDLINE:-"$DEFAULT_CMDLINE bootconfig"}
 

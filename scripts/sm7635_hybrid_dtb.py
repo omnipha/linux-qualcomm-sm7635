@@ -507,11 +507,52 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
     return dts
 
 
+def patch_interconnects(dts: str) -> str:
+    # Mainline bcm-voter emitted by patch_rpmh_gcc_smmu_usb under rsc@17a00000
+    apps_bcm_ph = get_phandle(dts, r'^\t\t\tbcm-voter \{$')
+
+    # Drop legacy 1-cell interconnect references from untouched stock nodes before
+    # switching the NoCs to #interconnect-cells = <2> so fw_devlink never parses
+    # misaligned stock phandle tuples.
+    dts = re.sub(r'(?m)^\t+interconnect(?:-names)? = [^;]+;\n', '', dts)
+
+    nocs = [
+        (r'^\t\tinterconnect@0 \{$', "interconnect@0", "qcom,milos-clk-virt"),
+        (r'^\t\tinterconnect@1 \{$', "interconnect@1", "qcom,milos-mc-virt"),
+        (r'^\t\tinterconnect@1400000 \{$', "interconnect@1400000", "qcom,milos-mmss-noc"),
+        (r'^\t\tinterconnect@1500000 \{$', "interconnect@1500000", "qcom,milos-cnoc-main"),
+        (r'^\t\tinterconnect@1600000 \{$', "interconnect@1600000", "qcom,milos-cnoc-cfg"),
+        (r'^\t\tinterconnect@1680000 \{$', "interconnect@1680000", "qcom,milos-system-noc"),
+        (r'^\t\tinterconnect@16C0000 \{$', "interconnect@16C0000", "qcom,milos-pcie-anoc"),
+        (r'^\t\tinterconnect@16E0000 \{$', "interconnect@16E0000", "qcom,milos-aggre1-noc"),
+        (r'^\t\tinterconnect@1700000 \{$', "interconnect@1700000", "qcom,milos-aggre2-noc"),
+        (r'^\t\tinterconnect@24100000 \{$', "interconnect@24100000", "qcom,milos-gem-noc"),
+        (r'^\t\tinterconnect@3C40000 \{$', "interconnect@3C40000", "qcom,milos-lpass-ag-noc"),
+        (r'^\t\tinterconnect@320C0000 \{$', "interconnect@320C0000", "qcom,milos-nsp-noc"),
+    ]
+    for hdr_re, node_name, compat in nocs:
+        ph = get_phandle(dts, hdr_re)
+        # Omit reg/clocks so icc-rpmh enters skip_qos_config and avoids touching
+        # unclocked NoC QoS MMIO while still enabling RPMh BCM voting.
+        noc_new = f"""\t\t{node_name} {{
+\t\t\tcompatible = "{compat}";
+\t\t\t#interconnect-cells = <0x02>;
+\t\t\tqcom,bcm-voters = <{apps_bcm_ph}>;
+\t\t\tphandle = <{ph}>;
+\t\t}};"""
+        dts = replace_node_block(dts, hdr_re, noc_new)
+    return dts
+
+
 def patch_tlmm_and_display(dts: str) -> str:
     tlmm_ph = get_phandle(dts, r'^\t\tpinctrl@f000000 \{$')
     pdc_ph = get_phandle(dts, r'^\t\tinterrupt-controller@b220000 \{$')
     rpmhcc_ph = get_phandle(dts, r'^\t\t\tclock-controller \{$')
     rpmhpd_ph = get_phandle(dts, r'^\t\t\tpower-controller \{$')
+    mmss_noc_ph = get_phandle(dts, r'^\t\tinterconnect@1400000 \{$')
+    mc_virt_ph = get_phandle(dts, r'^\t\tinterconnect@1 \{$')
+    gem_noc_ph = get_phandle(dts, r'^\t\tinterconnect@24100000 \{$')
+    cnoc_main_ph = get_phandle(dts, r'^\t\tinterconnect@1500000 \{$')
     opp_64 = get_phandle(dts, r'^\t\t\t\t\topp-64 \{$')
     opp_128 = get_phandle(dts, r'^\t\t\t\t\topp-128 \{$')
     opp_192 = get_phandle(dts, r'^\t\t\t\t\topp-192 \{$')
@@ -641,6 +682,8 @@ def patch_tlmm_and_display(dts: str) -> str:
 \t\t\tinterrupts = <0x00 0x53 0x04>;
 \t\t\tclocks = <{dispcc_ph} 0x03 {gcc_ph} 0x18 {dispcc_ph} 0x18>;
 \t\t\tresets = <{dispcc_ph} 0x00>;
+\t\t\tinterconnects = <{mmss_noc_ph} 0x03 0x07 {mc_virt_ph} 0x01 0x07 {gem_noc_ph} 0x02 0x03 {cnoc_main_ph} 0x03 0x03>;
+\t\t\tinterconnect-names = "mdp0-mem", "cpu-cfg";
 \t\t\tpower-domains = <{dispcc_ph} 0x00>;
 \t\t\tiommus = <{smmu_ph} 0x1c00 0x02>;
 \t\t\tinterrupt-controller;
@@ -828,6 +871,7 @@ def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.P
 
         dts = patch_chosen_and_reserved(dts)
         dts = patch_rpmh_gcc_smmu_usb(dts)
+        dts = patch_interconnects(dts)
         dts = patch_tlmm_and_display(dts)
         dts = patch_reboot_reason(dts)
 
