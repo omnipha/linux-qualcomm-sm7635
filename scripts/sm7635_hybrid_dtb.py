@@ -1339,6 +1339,50 @@ def patch_adsp(dts: str) -> str:
 \t\t\t\t\t\t}};
 \t\t\t\t\t}};
 \t\t\t\t}};
+
+\t\t\t\tfastrpc {{
+\t\t\t\t\tcompatible = "qcom,fastrpc";
+\t\t\t\t\tqcom,glink-channels = "fastrpcglink-apps-dsp";
+\t\t\t\t\tlabel = "adsp";
+\t\t\t\t\tqcom,non-secure-domain;
+\t\t\t\t\t#address-cells = <0x01>;
+\t\t\t\t\t#size-cells = <0x00>;
+
+\t\t\t\t\tcompute-cb@3 {{
+\t\t\t\t\t\tcompatible = "qcom,fastrpc-compute-cb";
+\t\t\t\t\t\treg = <0x03>;
+\t\t\t\t\t\tiommus = <{smmu_ph} 0x1003 0x00 {smmu_ph} 0x1063 0x00>;
+\t\t\t\t\t\tdma-coherent;
+\t\t\t\t\t}};
+
+\t\t\t\t\tcompute-cb@4 {{
+\t\t\t\t\t\tcompatible = "qcom,fastrpc-compute-cb";
+\t\t\t\t\t\treg = <0x04>;
+\t\t\t\t\t\tiommus = <{smmu_ph} 0x1004 0x00 {smmu_ph} 0x1064 0x00>;
+\t\t\t\t\t\tdma-coherent;
+\t\t\t\t\t}};
+
+\t\t\t\t\tcompute-cb@5 {{
+\t\t\t\t\t\tcompatible = "qcom,fastrpc-compute-cb";
+\t\t\t\t\t\treg = <0x05>;
+\t\t\t\t\t\tiommus = <{smmu_ph} 0x1005 0x00 {smmu_ph} 0x1065 0x00>;
+\t\t\t\t\t\tdma-coherent;
+\t\t\t\t\t}};
+
+\t\t\t\t\tcompute-cb@6 {{
+\t\t\t\t\t\tcompatible = "qcom,fastrpc-compute-cb";
+\t\t\t\t\t\treg = <0x06>;
+\t\t\t\t\t\tiommus = <{smmu_ph} 0x1006 0x00 {smmu_ph} 0x1066 0x00>;
+\t\t\t\t\t\tdma-coherent;
+\t\t\t\t\t}};
+
+\t\t\t\t\tcompute-cb@7 {{
+\t\t\t\t\t\tcompatible = "qcom,fastrpc-compute-cb";
+\t\t\t\t\t\treg = <0x07>;
+\t\t\t\t\t\tiommus = <{smmu_ph} 0x1007 0x00 {smmu_ph} 0x1067 0x00>;
+\t\t\t\t\t\tdma-coherent;
+\t\t\t\t\t}};
+\t\t\t\t}};
 \t\t\t}};
 \t\t}};"""
     dts = replace_node_block(dts, r'^\t\tremoteproc-adsp@03000000 \{$', adsp_new)
