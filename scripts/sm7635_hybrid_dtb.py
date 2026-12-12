@@ -628,6 +628,8 @@ def patch_tlmm_and_display(dts: str) -> str:
         r'^\t\tqcom,mdss_dsi_phy0@ae95500 \{$',
         r'^\t\tqcom,msm-ext-disp \{$',
         r'^\t\tqcom,dp_display@ae154000 \{$',
+        r'^\t\tqcom,smmu_sde_unsec_cb \{$',
+        r'^\t\tqcom,smmu_sde_sec_cb \{$',
     ):
         if re.search(legacy_re, dts, flags=re.M):
             dts = replace_node_block(dts, legacy_re, "")
