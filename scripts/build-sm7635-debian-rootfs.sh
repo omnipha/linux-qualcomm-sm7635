@@ -372,6 +372,7 @@ EOF
 [Unit]
 Description=SM7635 early USB gadget and device setup
 After=local-fs.target systemd-udev-trigger.service
+Before=NetworkManager.service wpa_supplicant.service
 
 [Service]
 Type=oneshot
@@ -405,6 +406,13 @@ EOF
 	sudo -n tee "${root}/etc/NetworkManager/conf.d/10-unmanaged-usb.conf" >/dev/null <<'EOF'
 [keyfile]
 unmanaged-devices=interface-name:usb*;interface-name:ncm*;interface-name:rndis*;interface-name:enx*
+EOF
+	sudo -n tee "${root}/etc/NetworkManager/conf.d/20-wifi-mac.conf" >/dev/null <<'EOF'
+[device]
+wifi.scan-rand-mac-address=no
+
+[connection]
+wifi.cloned-mac-address=stable
 EOF
 	sudo -n tee "${root}/etc/systemd/journald.conf.d/99-sm7635-persistent.conf" >/dev/null <<'EOF'
 [Journal]
