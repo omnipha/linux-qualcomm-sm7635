@@ -2206,11 +2206,6 @@ int a6xx_gmu_wrapper_init(struct a6xx_gpu *a6xx_gpu, struct device_node *node)
 	if (!pdev)
 		return -ENODEV;
 
-	if (!device_is_bound(&pdev->dev)) {
-		put_device(&pdev->dev);
-		return -EPROBE_DEFER;
-	}
-
 	gmu->dev = &pdev->dev;
 
 	ret = of_dma_configure(gmu->dev, node, true);
@@ -2297,11 +2292,6 @@ int a6xx_gmu_init(struct a6xx_gpu *a6xx_gpu, struct device_node *node)
 
 	if (!pdev)
 		return -ENODEV;
-
-	if (!device_is_bound(&pdev->dev)) {
-		put_device(&pdev->dev);
-		return -EPROBE_DEFER;
-	}
 
 	gmu->dev = &pdev->dev;
 
