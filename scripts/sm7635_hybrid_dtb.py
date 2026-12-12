@@ -211,10 +211,11 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
         ph_l9b,
         ph_l12b,
         ph_l17b,
+        ph_l18b,
         ph_l19b,
         ph_l23b,
         ph_l4f,
-    ) = next_phandles(dts, 20)
+    ) = next_phandles(dts, 21)
 
     # Root fixed supply vph_pwr for RPMh regulators
     vph_node = f"""\tregulator-vph-pwr {{
@@ -415,6 +416,15 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
 \t\t\t\t\tregulator-max-microvolt = <0x2f5d00>;
 \t\t\t\t\tregulator-initial-mode = <0x03>;
 \t\t\t\t\tphandle = <{ph_l17b}>;
+\t\t\t\t}};
+
+\t\t\t\tldo18 {{
+\t\t\t\t\tregulator-name = "vreg_l18b";
+\t\t\t\t\tregulator-min-microvolt = <0x2ab980>;
+\t\t\t\t\tregulator-max-microvolt = <0x2ab980>;
+\t\t\t\t\tregulator-initial-mode = <0x03>;
+\t\t\t\t\tregulator-always-on;
+\t\t\t\t\tphandle = <{ph_l18b}>;
 \t\t\t\t}};
 
 \t\t\t\tldo19 {{
