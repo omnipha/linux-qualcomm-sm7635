@@ -75,6 +75,11 @@
 	regulator-max-microvolt = <3296000>;
 };
 
+&vreg_l23b {
+	regulator-min-microvolt = <3000000>;
+	regulator-max-microvolt = <3000000>;
+};
+
 / {
 	vddic_1v8_t0: regulator-vddic-1v8-t0 {
 		compatible = "regulator-fixed";
@@ -94,6 +99,17 @@
 		enable-active-high;
 		regulator-always-on;
 		regulator-boot-on;
+	};
+
+	fingerprint {
+		compatible = "goodix,gf3626", "goodix,fingerprint";
+		interrupt-parent = <&tlmm>;
+		interrupts = <75 IRQ_TYPE_EDGE_RISING>;
+		reset-gpios = <&tlmm 76 GPIO_ACTIVE_LOW>;
+		vdd-supply = <&vreg_l23b>;
+		firmware-name = "goodixfp";
+		pinctrl-names = "default";
+		pinctrl-0 = <&fp_int_default>;
 	};
 };
 
@@ -199,6 +215,14 @@
 		function = "qup1_se0";
 		drive-strength = <2>;
 		bias-pull-up;
+	};
+
+	fp_int_default: fp-int-default-state {
+		pins = "gpio75";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+		input-enable;
 	};
 
 	cam_mclk3_default: cam-mclk3-default-state {

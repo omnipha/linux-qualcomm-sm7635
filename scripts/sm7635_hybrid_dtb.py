@@ -212,8 +212,9 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
         ph_l12b,
         ph_l17b,
         ph_l19b,
+        ph_l23b,
         ph_l4f,
-    ) = next_phandles(dts, 19)
+    ) = next_phandles(dts, 20)
 
     # Root fixed supply vph_pwr for RPMh regulators
     vph_node = f"""\tregulator-vph-pwr {{
@@ -430,6 +431,14 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
 \t\t\t\t\tregulator-max-microvolt = <0x324b00>;
 \t\t\t\t\tregulator-initial-mode = <0x03>;
 \t\t\t\t\tphandle = <{l22b_ph}>;
+\t\t\t\t}};
+
+\t\t\t\tldo23 {{
+\t\t\t\t\tregulator-name = "vreg_l23b";
+\t\t\t\t\tregulator-min-microvolt = <0x2dc6c0>;
+\t\t\t\t\tregulator-max-microvolt = <0x2dc6c0>;
+\t\t\t\t\tregulator-initial-mode = <0x03>;
+\t\t\t\t\tphandle = <{ph_l23b}>;
 \t\t\t\t}};
 \t\t\t}};
 
@@ -2299,6 +2308,45 @@ def patch_i2c8(dts: str) -> str:
     return dts
 
 
+def patch_fingerprint(dts: str) -> str:
+    """Wire Goodix optical fingerprint platform node (tlmm 75 IRQ, tlmm 76 reset, vreg_l23b)."""
+    tlmm_ph = get_phandle(dts, r'^\t\tpinctrl@f100000 \{$')
+    l23b_ph = get_phandle(dts, r'^\t\t\t\tldo23 \{$')
+    (ph_fp_int,) = next_phandles(dts, 1)
+
+    anchor_re = r'(\t\t\tqup-i2c8-data-clk-state \{\n[\s\S]*?\t\t\t\};)'
+    pinctrl_extra = f"""\\1
+
+\t\t\tfp-int-default-state {{
+\t\t\t\tpins = "gpio75";
+\t\t\t\tfunction = "gpio";
+\t\t\t\tdrive-strength = <0x02>;
+\t\t\t\tbias-pull-down;
+\t\t\t\tinput-enable;
+\t\t\t\tphandle = <{ph_fp_int}>;
+\t\t\t}};"""
+    dts, n = re.subn(anchor_re, pinctrl_extra, dts, count=1, flags=re.M)
+    if n != 1:
+        raise SystemExit("failed to insert fp-int-default-state")
+
+    fp_node = f"""\tfingerprint {{
+\t\tcompatible = "goodix,gf3626", "goodix,fingerprint";
+\t\tinterrupt-parent = <{tlmm_ph}>;
+\t\tinterrupts = <0x4b 0x01>;
+\t\treset-gpios = <{tlmm_ph} 0x4c 0x01>;
+\t\tvdd-supply = <{l23b_ph}>;
+\t\tfirmware-name = "goodixfp";
+\t\tpinctrl-names = "default";
+\t\tpinctrl-0 = <{ph_fp_int}>;
+\t}};
+
+\tsoc {{"""
+    dts, n = re.subn(r'^\tsoc \{$', fp_node, dts, count=1, flags=re.M)
+    if n != 1:
+        raise SystemExit("failed to insert /fingerprint before /soc")
+    return dts
+
+
 def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.Path, out_dtb: pathlib.Path | None) -> None:
     raw = stock_vboot_path.read_bytes()
     stock = lzma.decompress(raw) if stock_vboot_path.suffix == ".xz" else raw
@@ -2351,6 +2399,7 @@ def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.P
         dts = patch_glyph_leds(dts)
         dts = patch_nfc(dts)
         dts = patch_i2c8(dts)
+        dts = patch_fingerprint(dts)
 
         patched_dts.write_text(dts)
         subprocess.check_call(["dtc", "-q", "-@", "-I", "dts", "-O", "dtb", "-o", str(patched_dtb), str(patched_dts)])
