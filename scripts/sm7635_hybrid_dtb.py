@@ -2460,6 +2460,79 @@ def patch_mpss(dts: str) -> str:
     return dts
 
 
+def patch_cdsp(dts: str) -> str:
+    """Enable mainline CDSP PAS remoteproc, glink-edge, and FastRPC compute-cb nodes for mb003."""
+    intc_ph = get_phandle(dts, r'^\t\tinterrupt-controller@17100000 \{$')
+    rpmhcc_ph = get_phandle(dts, r'^\t\t\tclock-controller \{$')
+    rpmhpd_ph = get_phandle(dts, r'^\t\t\tpower-controller \{$')
+    nsp_noc_ph = get_phandle(dts, r'^\t\tinterconnect@320C0000 \{$')
+    mc_virt_ph = get_phandle(dts, r'^\t\tinterconnect@1 \{$')
+    aoss_qmp_ph = get_phandle(dts, r'^\t\tpower-controller@c300000 \{$')
+    ipcc_ph = get_phandle(dts, r'^\t\tqcom,ipcc@405000 \{$')
+    smmu_ph = get_phandle(dts, r'^\t\tapps-smmu@15000000 \{$')
+    cdsp_mem_ph = get_phandle(dts, r'^\t\tcdsp_region@9db00000 \{$')
+    cdsp_dtb_mem_ph = get_phandle(dts, r'^\t\tq6_cdsp_dtb_region@9ea00000 \{$')
+
+    m_cdsp_smp2p = re.search(r'^\t\tqcom,smp2p-cdsp \{[\s\S]*?^\t\t\};', dts, re.M)
+    if not m_cdsp_smp2p:
+        raise SystemExit("failed to find qcom,smp2p-cdsp block")
+    cdsp_smp2p_blk = m_cdsp_smp2p.group(0)
+    cdsp_out_ph = get_phandle(cdsp_smp2p_blk, r'^\t\t\tmaster-kernel \{$')
+    cdsp_in_ph = get_phandle(cdsp_smp2p_blk, r'^\t\t\tslave-kernel \{$')
+
+    cdsp_ph = get_phandle(dts, r'^\t\tremoteproc-cdsp@32300000 \{$')
+    cb_blocks = "\n\n".join(
+        f"""\t\t\t\t\tcompute-cb@{idx} {{
+\t\t\t\t\t\tcompatible = "qcom,fastrpc-compute-cb";
+\t\t\t\t\t\treg = <0x{idx:02x}>;
+\t\t\t\t\t\tiommus = <{smmu_ph} 0x{0x0c00 + idx:04x} 0x00>;
+\t\t\t\t\t\tdma-coherent;
+\t\t\t\t\t}};"""
+        for idx in (1, 2, 3, 4, 5, 6, 7, 8, 12)
+    )
+
+    cdsp_new = f"""\t\tremoteproc@32300000 {{
+\t\t\tcompatible = "qcom,milos-cdsp-pas";
+\t\t\treg = <0x32300000 0x00010000>;
+\t\t\tinterrupts-extended = <{intc_ph} 0x00 0x242 0x01 {cdsp_in_ph} 0x00 0x01 {cdsp_in_ph} 0x01 0x01 {cdsp_in_ph} 0x02 0x01 {cdsp_in_ph} 0x03 0x01 {cdsp_in_ph} 0x07 0x01>;
+\t\t\tinterrupt-names = "wdog", "fatal", "ready", "handover", "stop-ack", "shutdown-ack";
+\t\t\tclocks = <{rpmhcc_ph} 0x00>;
+\t\t\tclock-names = "xo";
+\t\t\tpower-domains = <{rpmhpd_ph} 0x00 {rpmhpd_ph} 0x08>;
+\t\t\tpower-domain-names = "cx", "mx";
+\t\t\tinterconnects = <{nsp_noc_ph} 0x00 0x07 {mc_virt_ph} 0x01 0x07>;
+\t\t\tmemory-region = <{cdsp_mem_ph} {cdsp_dtb_mem_ph}>;
+\t\t\tqcom,qmp = <{aoss_qmp_ph}>;
+\t\t\tqcom,smem-states = <{cdsp_out_ph} 0x00>;
+\t\t\tqcom,smem-state-names = "stop";
+\t\t\tfirmware-name = "cdsp.mdt", "cdsp_dtb.mdt";
+\t\t\tstatus = "okay";
+\t\t\tphandle = <{cdsp_ph}>;
+
+\t\t\tglink-edge {{
+\t\t\t\tinterrupts-extended = <{ipcc_ph} 0x06 0x00 0x01>;
+\t\t\t\tmboxes = <{ipcc_ph} 0x06 0x00>;
+\t\t\t\tlabel = "cdsp";
+\t\t\t\tqcom,remote-pid = <0x05>;
+
+\t\t\t\tfastrpc {{
+\t\t\t\t\tcompatible = "qcom,fastrpc";
+\t\t\t\t\tqcom,glink-channels = "fastrpcglink-apps-dsp";
+\t\t\t\t\tlabel = "cdsp";
+\t\t\t\t\tqcom,non-secure-domain;
+\t\t\t\t\t#address-cells = <0x01>;
+\t\t\t\t\t#size-cells = <0x00>;
+
+{cb_blocks}
+\t\t\t\t}};
+\t\t\t}};
+\t\t}};"""
+    dts = replace_node_block(dts, r'^\t\tremoteproc-cdsp@32300000 \{$', cdsp_new)
+    dts = dts.replace('"/soc/remoteproc-cdsp@32300000/glink-edge"', '"/soc/remoteproc@32300000/glink-edge"')
+    dts = dts.replace('"/soc/remoteproc-cdsp@32300000"', '"/soc/remoteproc@32300000"')
+    return dts
+
+
 def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.Path, out_dtb: pathlib.Path | None) -> None:
     raw = stock_vboot_path.read_bytes()
     stock = lzma.decompress(raw) if stock_vboot_path.suffix == ".xz" else raw
@@ -2514,6 +2587,7 @@ def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.P
         dts = patch_i2c8(dts)
         dts = patch_fingerprint(dts)
         dts = patch_mpss(dts)
+        dts = patch_cdsp(dts)
 
         patched_dts.write_text(dts)
         subprocess.check_call(["dtc", "-q", "-@", "-I", "dts", "-O", "dtb", "-o", str(patched_dtb), str(patched_dts)])

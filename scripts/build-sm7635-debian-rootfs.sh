@@ -343,7 +343,7 @@ if [ -d /vendor/firmware_mnt/image ]; then
 	ln -sfn /vendor/firmware_mnt/image/qca6750 /lib/firmware/qca6750
 	ln -sfn /vendor/firmware_mnt/image/qca6750/bdwlan.elf /lib/firmware/ath11k/WCN6750/hw1.0/board.bin
 	ln -sfn /vendor/firmware_mnt/image/qca6750/regdb.bin /lib/firmware/ath11k/WCN6750/hw1.0/regdb.bin
-	for j in /vendor/firmware_mnt/image/*.jsn /vendor/firmware_mnt/image/adsp* /vendor/firmware_mnt/image/modem.*; do
+	for j in /vendor/firmware_mnt/image/*.jsn /vendor/firmware_mnt/image/adsp* /vendor/firmware_mnt/image/cdsp* /vendor/firmware_mnt/image/modem.*; do
 		[ -e "$j" ] && ln -sfn "$j" "/lib/firmware/${j##*/}"
 	done
 	ln -sfn /vendor/firmware_mnt /readonly/vendor/firmware_mnt
