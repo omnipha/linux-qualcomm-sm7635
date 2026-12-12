@@ -13,12 +13,12 @@ Kernel source tree for the Qualcomm Snapdragon 7s Gen 3 platform (`SM7635`, code
 
 ## Reference repos (read first)
 
-- `~/github_repos/linux-qualcomm-sm8450` (mb009, realme GT 2 Pro): flat 7.3 base, defconfig, boot-image builder, USB gadget + SSH initramfs, autonomous fastboot return (reboot reason, panic path, no-USB timer), display console, Debian rootfs on a data partition. Docs: `Documentation/realme-gt2pro/`, `STATUS.md`. Workbook: `phone-second-life/devices/mb009/workbook/`.
+- `~/github_repos/linux-qualcomm-sm8450` (mb009, realme GT 2 Pro): flat 7.3 base, defconfig, boot-image builder, USB gadget + SSH initramfs, autonomous fastboot return (reboot reason, panic path, no-USB timer), display console, Debian rootfs on a data partition. Docs: `Documentation/realme-gt2pro/`, `STATUS.md`. 
 - `~/github_repos/linux-qualcomm-sm8350` (active, `main`): check for solved bring-up items (UFS, USB, clocks, QoS/NoC, ramoops, watchdog) and its `AGENTS.md` rules.
 - Reference-first workflow:
-  1. Before each new bisect step or driver/DT change, grep both reference repos (and their workbooks) for the same subsystem and adapt the working approach to SM7635 / Milos.
-  2. Cite the reference commit or workbook sheet in commit messages and workbook sheets.
-  3. When SM7635 differs (Milos DT, Gunyah watchdog, Nothing stock live FDT), record the difference.
+  1. Before each new bisect step or driver/DT change, grep both reference repos for the same subsystem and adapt the working approach to SM7635 / Milos.
+  2. Cite the reference commit in commit messages and issue comments.
+  3. When SM7635 differs (Milos DT, Gunyah watchdog, Nothing stock live FDT), record the difference in the issue.
   4. Build, image layout, and return-path patterns follow `linux-qualcomm-sm8450` unless measured otherwise on `mb003`.
 
 ## Device facts
@@ -40,3 +40,8 @@ Claim a measurement only for the exact unit, and state model, kernel version, co
 
 ## Userspace stack
 Own stack only: **keel** (compositor, phoc fork), **deck** (shell, phosh fork), **rudder** (on-screen keyboard, stevia fork); repos `omnipha/keel`, `omnipha/deck`, `omnipha/rudder`. Never use or document upstream phosh, phoc, squeekboard or stevia for new work. Debian arm64 is only the base rootfs.
+
+## Coordination
+- All coordination and progress go through GitHub issues of this repo (comment per measured result: image hash, change, result, commit). Supervisor and worker read and write issues only.
+- No workbook sheets, no per-flash sheets, no files in `phone-second-life` for routine progress. `phone-second-life` is only for a fundamental failure write-up that the owner asks for.
+- Missing subsystem or blocker: open an English issue yourself, no prose, and take it.
