@@ -37,3 +37,6 @@ Claim a measurement only for the exact unit, and state model, kernel version, co
 
 - Sign commits (`git commit -s`). English commit messages.
 - Never commit or log secrets.
+
+## Userspace stack
+Own stack only: **keel** (compositor, phoc fork), **deck** (shell, phosh fork), **rudder** (on-screen keyboard, stevia fork); repos `omnipha/keel`, `omnipha/deck`, `omnipha/rudder`. Never use or document upstream phosh, phoc, squeekboard or stevia for new work. Debian arm64 is only the base rootfs.
