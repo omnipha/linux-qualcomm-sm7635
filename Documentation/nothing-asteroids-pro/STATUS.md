@@ -5,19 +5,16 @@ Measured status for the Nothing Phone (3a) Pro (`nothing-asteroids-pro`, model `
 ## Verified Baseline
 
 - **Date measured:** `2026-12-12`
-- **Repository commit:** `818d1472f448` (`omnipha/linux-qualcomm-sm7635`, `main`)
-- **Running kernel:** `Linux mb003-mainline 7.3.0-g818d1472f448 #1 SMP PREEMPT Sat Dec 12 10:40:00 UTC 2026 aarch64 GNU/Linux` (Clang 17.0.6 / LLD 17.0.6)
+- **Repository commit:** `ef3c1d79e669` (`omnipha/linux-qualcomm-sm7635`, `main`)
+- **Running kernel:** `Linux mb003-mainline 7.3.0-gef3c1d79e669 #1 SMP PREEMPT Sat Dec 12 10:40:00 UTC 2026 aarch64 GNU/Linux` (Clang 17.0.6 / LLD 17.0.6)
 - **Flashed images (slot `b`, verified via `./scripts/verify-sm7635-bootimg.sh` -> `ALL VERIFICATION CHECKS PASSED`):**
-  - `boot_b` (`out/dist/boot-signed-tail.img`, `100,663,296` B): `55808b068fc3fbd62d621b6d59756607447b86e8f28fa6e7a529bf91a2f3467b` (`Image.gz`: `5d46a7e4a81dd99a42e6beb90ba0014905d15c0d2ff43ed611505e2d4f96a1db`)
-  - `init_boot_b` (`out/dist/init_boot.img`): `e43deb69f413152d0755e4b74d6813bfa459de0ca90a82ac08726924240eee04`
-  - `vendor_boot_b` (`out/dist/vendor_boot-hybrid.img`, `100,663,296` B, built by [`scripts/sm7635_hybrid_dtb.py`](../../scripts/sm7635_hybrid_dtb.py)): `059159a9281af1e86472670300e325af8f5ab3e09a50fb77d48c6f3b5b1ae787`
+  - `boot_b` (`out/dist/boot-signed-tail.img`, `100,663,296` B): `b1d4938cf5dc97287f574e45fb310b80c2d0a159f14c85f6e830f3fd0c89dc5f` (`Image.gz`: `510800e52c87b4b79d16a7c399631ca80604ce7d8ec08db4b3e9d14c81f30162`)
+  - `init_boot_b` (`out/dist/init_boot.img`, `7,081,984` B): `3b0d6cd9fa0f1b612e57461a865aaeeba44cba7375c3390ccbf1268ad517b047`
+  - `vendor_boot_b` (`out/dist/vendor_boot-hybrid.img`, `100,663,296` B, built by [`scripts/sm7635_hybrid_dtb.py`](../../scripts/sm7635_hybrid_dtb.py)): `928466a8cafe94d87629f1a6046b3368fee15268b24f3714e1b2a9889e9a17b3`
   - `dtbo_b` (`out/dist/dtbo-swap-65.img`, `25,165,824` B): `08edc66d670058f11e9a09b0465cdac6fd9b326fdf8fa6e90b831c11711c7844`
-- **DTB host checks (`make ... dtbs` from [`scripts/build-sm7635-bootimg.sh`](../../scripts/build-sm7635-bootimg.sh)):**
-  - `milos-nothing-asteroids.dtb`: `020f9b7be25af001958febc0ba15efc87e4c86c25553e3c47f8aa1120304ad4a`
-  - `milos-fairphone-fp6.dtb`: `c3908fe06eeb9e236923b9081639d7f7d18bb10d42848077750b2397c8f5ad6a`
-  - `milos-nothing-asteroids-pro.dtb`: `ad90912271bfed0f761b9adf054e6b6ee024efa321aecef41646aaa05ce4046a`
+- **DTB host check (`milos-nothing-asteroids-pro.dtb`):** `5b862c30f049ef13e89986202c835ed612a047d008e520c96b5c201806afd0bb`
 
-## Subsystem Matrix (`mb003`, `7.3.0-g818d1472f448`)
+## Subsystem Matrix (`mb003`, `7.3.0-gef3c1d79e669`)
 
 | Subsystem | Status | Observed Evidence on `mb003` (`2026-12-12`) |
 |---|---|---|
@@ -28,4 +25,6 @@ Measured status for the Nothing Phone (3a) Pro (`nothing-asteroids-pro`, model `
 | Autonomous Fastboot Return (`#8`) | Working | Panic path (`panic=60 oops=panic panic_on_no_udc=1`, Sheets 58-65 -> `+103-104 s` to `18d1:d00d`); initramfs `sm7635_watchdog=600` timer (Sheet 66 -> `18d1:d00d` by `<= +647 s`); `qcom,reboot-reason` `mode-bootloader = <0x02>` (`reboot_modes`: `bootloader recovery`) + direct `/bin/restart2 bootloader` (`<= 10 s` to `18d1:d00d`, Sheet 69); `gunyah_wdt` (`/dev/watchdog0`, `hypervisor:qcom,gh-watchdog`) hard-hang bite recovery (`33 s` round-trip back to `7.3` `18d1:4ee2`, Sheet 70) + `BOOTPARAM_{SOFTLOCKUP,HUNG_TASK}_PANIC=1` |
 | Keys (`pmk8550_pon`) | Working | `input0` (`pmic_pwrkey`) and `input1` (`pmic_resin`) bound (note `soc:gpio_key` deferred waiting on `ai_key_default`) |
 | `qnoc-milos` (`mmss_noc`) | Working | `CONFIG_INTERCONNECT_QCOM_MILOS=y` + NoC `skip_qos_config` (`reg` omitted) satisfies display DMA bandwidth across `mmss_noc` without SMMU faults (Sheet 76) |
-| Adreno GPU (`#13`) / WLAN (`#11`) / UFS & `maxcpus=1` (`#12`) | Open / Untested | `/soc/qcom,kgsl-3d0@3d00000` (`could not parse qcom,chipid: -22`, `#13`); `wlan0` (`#11`); persistent `userdata` UFS rootfs & `maxcpus=1` removal (`#12`); cameras/audio deferred |
+| UFS Storage (`1d84000.ufshc`) | Working | `qcom,milos-ufshc` + `qcom,milos-qmp-ufs-phy` + `qcom-ice v3.2.2` (`vreg_l12b` 2.952V, `pmr735b` `vreg_l4f` 1.7-1.95V); enumerates `SKhynix H9QT1GGCN6X147 A003` (`/dev/sda`..`/dev/sdf`, `sda13 userdata`, `sde35 modem_b` read-only `vfat`, `608c5c495` Sheet 83) |
+| WLAN (`WCN6750` / `ath11k_ahb`) | Working (`#11`) | `remoteproc_wpss` (`8a00000.remoteproc`, `qcom,milos-wpss-pas`, `qcom,smp2p-wpss`, `pm3001a-s1j` 2.2V) boots `qca6750/wpss.mdt` from read-only `modem_b` via `pd-mapper` + `tqftpserv`; `ath11k 17110040.wifi` registers `phy0` + `wlan0`; `iw scan` (11 BSSs), WPA2-PSK HE-MCS 5 (`192.168.178.186/24`), `ping`, and key-only SSH over `wlan0` verified (`ef3c1d79e669` Sheet 84) |
+| Adreno GPU (`#13`) / Rootfs & All CPUs (`#12`) | Open / Untested | Persistent ext4 rootfs on `userdata` (`/dev/sda13`) + `maxcpus=1` removal (`#12`); `/soc/qcom,kgsl-3d0@3d00000` (`could not parse qcom,chipid: -22`, `#13`); cameras/audio deferred |
