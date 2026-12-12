@@ -318,7 +318,12 @@ ln -sf ../bin/busybox "$IROOT/sbin/init"
 if grep -qx "CONFIG_DRM_MSM=m" "$OUT_DIR/.config"; then
 	mkdir -p "$IROOT/lib/modules"
 	for ko in \
+		"$OUT_DIR/drivers/gpu/drm/drm_exec.ko" \
+		"$OUT_DIR/drivers/gpu/drm/drm_gpuvm.ko" \
 		"$OUT_DIR/drivers/gpu/drm/scheduler/gpu-sched.ko" \
+		"$OUT_DIR/drivers/soc/qcom/mdt_loader.ko" \
+		"$OUT_DIR/drivers/soc/qcom/ubwc_config.ko" \
+		"$OUT_DIR/drivers/gpu/drm/display/drm_dp_aux_bus.ko" \
 		"$OUT_DIR/drivers/gpu/drm/msm/msm.ko"; do
 		[ -f "$ko" ] || die "missing built module: $ko"
 		install -m 0644 "$ko" "$IROOT/lib/modules/$(basename "$ko")"
