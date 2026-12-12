@@ -1620,13 +1620,31 @@ def patch_audio_i2c(dts: str) -> str:
     return dts
 
 
-def patch_disable_stock_pmic_glink(dts: str) -> str:
-    """Disable stock Android pmic_glink nodes so ucsi_glink/battmgr wait for mainline DT (#20)."""
+def patch_pmic_glink(dts: str) -> str:
+    """Disable stock Android pmic_glink nodes and add mainline /pmic-glink for qcom-battmgr (#20)."""
     for pat in (r'^\t\tqcom,pmic_glink \{$', r'^\t\tqcom,pmic_glink_log \{$'):
         m = re.search(pat, dts, flags=re.M)
         if m:
             pos = dts.find("{", m.start()) + 1
             dts = dts[:pos] + '\n\t\t\tstatus = "disabled";' + dts[pos:]
+
+    pmic_glink_node = """\tpmic-glink {
+\t\tcompatible = "qcom,milos-pmic-glink", "qcom,sm8550-pmic-glink", "qcom,pmic-glink";
+\t\t#address-cells = <0x01>;
+\t\t#size-cells = <0x00>;
+\t\tstatus = "okay";
+
+\t\tconnector@0 {
+\t\t\tcompatible = "usb-c-connector";
+\t\t\treg = <0x00>;
+\t\t\tpower-role = "dual";
+\t\t\tdata-role = "dual";
+\t\t};
+\t};
+};"""
+    dts, n = re.subn(r'\n\};\s*\Z', '\n\n' + pmic_glink_node + '\n', dts, count=1)
+    if n != 1:
+        raise SystemExit("failed to insert root pmic-glink node")
     return dts
 
 
@@ -1676,7 +1694,7 @@ def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.P
         dts = patch_adsp(dts)
         dts = patch_touch(dts)
         dts = patch_audio_i2c(dts)
-        dts = patch_disable_stock_pmic_glink(dts)
+        dts = patch_pmic_glink(dts)
 
         patched_dts.write_text(dts)
         subprocess.check_call(["dtc", "-q", "-@", "-I", "dts", "-O", "dtb", "-o", str(patched_dtb), str(patched_dts)])
