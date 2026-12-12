@@ -347,7 +347,7 @@ static int rm69220_probe(struct mipi_dsi_device *dsi)
 
 	dsi->dsc = &ctx->dsc;
 	ctx->dsc.dsc_version_major = 1;
-	ctx->dsc.dsc_version_minor = 2;
+	ctx->dsc.dsc_version_minor = 1;
 	ctx->dsc.slice_height = 13;
 	ctx->dsc.slice_width = 540;
 	ctx->dsc.slice_count = 1080 / ctx->dsc.slice_width;

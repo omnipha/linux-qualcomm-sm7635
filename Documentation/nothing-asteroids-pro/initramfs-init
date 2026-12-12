@@ -121,14 +121,15 @@ if [ -x /bin/dropbear ]; then
 fi
 
 cat >/etc/motd <<EOF
-====================================================================
+===================================================================
  Omnipha Mainline Linux — Nothing Phone (3a) Pro (SM7635 / mb003)
  Device:  ${DT_MODEL}
  Kernel:  ${KERNEL_REL} (${KERNEL_VER})
  USB:     18d1:4ee2 (usb0 172.16.42.2/24 + ttyGS0)
  SSH:     ssh root@172.16.42.2 (key-only Dropbear)
  Console: /dev/tty0 (msmdrmfb + fbcon)
-====================================================================
+ Backlight: /sys/class/backlight/ae94000.dsi.0
+===================================================================
 EOF
 cp /etc/motd /etc/issue
 
