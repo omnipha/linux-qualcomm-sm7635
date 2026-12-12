@@ -2670,6 +2670,70 @@ def patch_iris(dts: str) -> str:
     return dts
 
 
+def patch_ipa(dts: str) -> str:
+    """Replace stock qcom,ipa/ipa_fws/rmnet-ipa with mainline qcom,milos-ipa."""
+    intc_ph = get_phandle(dts, r'^\t\tinterrupt-controller@17100000 \{$')
+    rpmhcc_ph = get_phandle(dts, r'^\t\t\tclock-controller \{$')
+    aggre2_noc_ph = get_phandle(dts, r'^\t\tinterconnect@1700000 \{$')
+    mc_virt_ph = get_phandle(dts, r'^\t\tinterconnect@1 \{$')
+    gem_noc_ph = get_phandle(dts, r'^\t\tinterconnect@24100000 \{$')
+    cnoc_main_ph = get_phandle(dts, r'^\t\tinterconnect@1500000 \{$')
+    smmu_ph = get_phandle(dts, r'^\t\tapps-smmu@15000000 \{$')
+    aoss_qmp_ph = get_phandle(dts, r'^\t\tpower-controller@c300000 \{$')
+    ipa_fw_mem_ph = get_phandle(dts, r'^\t\tipa_fw_region@9ea80000 \{$')
+    ipa_ph = get_phandle(dts, r'^\t\tqcom,ipa@3E00000 \{$')
+
+    m_smp2p = re.search(r'^\t\tqcom,smp2p-modem \{[\s\S]*?^\t\t\};', dts, re.M)
+    if not m_smp2p:
+        raise SystemExit("failed to find qcom,smp2p-modem block")
+    smp2p_blk = m_smp2p.group(0)
+    smp2p_ipa_out_ph = get_phandle(smp2p_blk, r'^\t\t\tqcom,smp2p-ipa-1-out \{$')
+    smp2p_ipa_in_ph = get_phandle(smp2p_blk, r'^\t\t\tqcom,smp2p-ipa-1-in \{$')
+
+    [ph_ipa_sram] = next_phandles(dts, 1)
+
+    imem_start, imem_end = find_node_block(dts, r'^\t\tqcom,msm-imem@14680000 \{$')
+    imem_blk = dts[imem_start:imem_end]
+    imem_blk_new = imem_blk.replace("reg = <0x14680000 0x1000>;", "reg = <0x14680000 0x2c000>;", 1)
+    imem_blk_new = imem_blk_new.replace("ranges = <0x00 0x14680000 0x1000>;", "ranges = <0x00 0x14680000 0x2c000>;", 1)
+    sram_child = f"""
+\t\t\tmodem-tables-sram@3000 {{
+\t\t\t\treg = <0x3000 0x2000>;
+\t\t\t\tphandle = <{ph_ipa_sram}>;
+\t\t\t}};
+\t\t}};"""
+    if not imem_blk_new.endswith("\n\t\t};"):
+        raise SystemExit("unexpected qcom,msm-imem@14680000 block ending")
+    imem_blk_new = imem_blk_new[:-len("\t\t};")] + sram_child.lstrip("\n")
+    dts = dts[:imem_start] + imem_blk_new + dts[imem_end:]
+
+    dts = replace_node_block(dts, r'^\t\tqcom,ipa_fws \{$', "")
+    dts = replace_node_block(dts, r'^\t\tqcom,rmnet-ipa \{$', "")
+
+    ipa_new = f"""\t\tipa@3f40000 {{
+\t\t\tcompatible = "qcom,milos-ipa";
+\t\t\treg = <0x03f40000 0x10000 0x03f50000 0x5000 0x03e04000 0xfc000>;
+\t\t\treg-names = "ipa-reg", "ipa-shared", "gsi";
+\t\t\tinterrupts-extended = <{intc_ph} 0x00 0x28e 0x01 {intc_ph} 0x00 0x1b0 0x04 {smp2p_ipa_in_ph} 0x00 0x01 {smp2p_ipa_in_ph} 0x01 0x01>;
+\t\t\tinterrupt-names = "ipa", "gsi", "ipa-clock-query", "ipa-setup-ready";
+\t\t\tclocks = <{rpmhcc_ph} 0x0c>;
+\t\t\tclock-names = "core";
+\t\t\tinterconnects = <{aggre2_noc_ph} 0x04 0x07 {mc_virt_ph} 0x01 0x07 {gem_noc_ph} 0x02 0x03 {cnoc_main_ph} 0x04 0x03>;
+\t\t\tinterconnect-names = "memory", "config";
+\t\t\tiommus = <{smmu_ph} 0x4a0 0x00 {smmu_ph} 0x4a2 0x00>;
+\t\t\tmemory-region = <{ipa_fw_mem_ph}>;
+\t\t\tqcom,qmp = <{aoss_qmp_ph}>;
+\t\t\tqcom,smem-states = <{smp2p_ipa_out_ph} 0x00 {smp2p_ipa_out_ph} 0x01>;
+\t\t\tqcom,smem-state-names = "ipa-clock-enabled-valid", "ipa-clock-enabled";
+\t\t\tsram = <{ph_ipa_sram}>;
+\t\t\tstatus = "okay";
+\t\t\tphandle = <{ipa_ph}>;
+\t\t}};"""
+    dts = replace_node_block(dts, r'^\t\tqcom,ipa@3E00000 \{$', ipa_new)
+    dts = dts.replace('"/soc/qcom,ipa@3E00000"', '"/soc/ipa@3f40000"')
+    return dts
+
+
 def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.Path, out_dtb: pathlib.Path | None) -> None:
     raw = stock_vboot_path.read_bytes()
     stock = lzma.decompress(raw) if stock_vboot_path.suffix == ".xz" else raw
@@ -2727,6 +2791,7 @@ def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.P
         dts = patch_cdsp(dts)
         dts = patch_flash_led(dts)
         dts = patch_iris(dts)
+        dts = patch_ipa(dts)
 
         patched_dts.write_text(dts)
         subprocess.check_call(["dtc", "-q", "-@", "-I", "dts", "-O", "dtb", "-o", str(patched_dtb), str(patched_dts)])

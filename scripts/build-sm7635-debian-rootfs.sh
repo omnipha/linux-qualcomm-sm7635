@@ -343,7 +343,7 @@ if [ -d /vendor/firmware_mnt/image ]; then
 	ln -sfn /vendor/firmware_mnt/image/qca6750 /lib/firmware/qca6750
 	ln -sfn /vendor/firmware_mnt/image/qca6750/bdwlan.elf /lib/firmware/ath11k/WCN6750/hw1.0/board.bin
 	ln -sfn /vendor/firmware_mnt/image/qca6750/regdb.bin /lib/firmware/ath11k/WCN6750/hw1.0/regdb.bin
-	for j in /vendor/firmware_mnt/image/*.jsn /vendor/firmware_mnt/image/adsp* /vendor/firmware_mnt/image/cdsp* /vendor/firmware_mnt/image/modem.*; do
+	for j in /vendor/firmware_mnt/image/*.jsn /vendor/firmware_mnt/image/adsp* /vendor/firmware_mnt/image/cdsp* /vendor/firmware_mnt/image/ipa_fws.* /vendor/firmware_mnt/image/modem.*; do
 		[ -e "$j" ] && ln -sfn "$j" "/lib/firmware/${j##*/}"
 	done
 	ln -sfn /vendor/firmware_mnt /readonly/vendor/firmware_mnt
@@ -390,11 +390,14 @@ fi
 if [ -x /sbin/tqftpserv ] && ! pgrep -x tqftpserv >/dev/null 2>&1; then
 	nohup /sbin/tqftpserv >/run/tqftpserv.log 2>&1 </dev/null &
 fi
-for m in qmi_helpers qcom_pil_info qcom_common qcom_sysmon qcom_q6v5 qcom_q6v5_pas rmtfs_mem ath11k ath11k_ahb apr q6prm q6prm-clocks snd-q6apm q6apm-dai q6apm-lpass-dais snd-soc-tfa9873 snd-soc-sc8280xp; do
+for m in qmi_helpers qcom_pil_info qcom_common qcom_sysmon qcom_q6v5 qcom_q6v5_pas rmtfs_mem ipa ath11k ath11k_ahb apr q6prm q6prm-clocks snd-q6apm q6apm-dai q6apm-lpass-dais snd-soc-tfa9873 snd-soc-sc8280xp; do
 	if ! modprobe "${m}" 2>/dev/null && [ -r "/lib/modules/$(uname -r)/${m}.ko" ]; then
 		insmod "/lib/modules/$(uname -r)/${m}.ko" 2>/dev/null || true
 	fi
 done
+if [ -d /sys/bus/platform/devices/3f40000.ipa ] && [ ! -e /sys/bus/platform/devices/3f40000.ipa/driver ] && [ -w /sys/bus/platform/drivers/ipa/bind ]; then
+	echo 3f40000.ipa >/sys/bus/platform/drivers/ipa/bind 2>/dev/null || true
+fi
 
 i=0
 while [ "$i" -lt 10 ] && [ ! -e /dev/qcom_rmtfs_mem1 ]; do
