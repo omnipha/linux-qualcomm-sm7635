@@ -260,7 +260,15 @@ configure_sm7635_services() {
 
 	sudo -n mkdir -p "${root}/usr/local/sbin" "${root}/etc/NetworkManager/conf.d" \
 		"${root}/etc/systemd/journald.conf.d" "${root}/etc/systemd/network" \
-		"${root}/etc/udev/rules.d" "${root}/var/log/journal"
+		"${root}/etc/udev/rules.d" "${root}/var/log/journal" \
+		"${root}/lib/firmware/qcom/milos"
+	if command -v alsatplg >/dev/null 2>&1 && [ -f "${REPO_ROOT}/Documentation/nothing-asteroids-pro/nothing-asteroids-pro-tplg.conf" ]; then
+		alsatplg -c "${REPO_ROOT}/Documentation/nothing-asteroids-pro/nothing-asteroids-pro-tplg.conf" \
+			-o "/tmp/nothing-asteroids-pro-tplg.$$.bin" >>"${LOG}" 2>&1
+		sudo -n install -m 0644 "/tmp/nothing-asteroids-pro-tplg.$$.bin" \
+			"${root}/lib/firmware/qcom/milos/nothing-asteroids-pro-tplg.bin"
+		rm -f "/tmp/nothing-asteroids-pro-tplg.$$.bin"
+	fi
 	sudo -n tee "${root}/etc/systemd/network/10-usb0-gadget.link" >/dev/null <<'EOF'
 [Match]
 OriginalName=usb0
@@ -315,6 +323,11 @@ if [ -d "/lib/modules/$(uname -r)" ] && [ ! -f "/lib/modules/$(uname -r)/modules
 fi
 
 if ! mountpoint -q /vendor/firmware_mnt 2>/dev/null; then
+	i=0
+	while [ "$i" -lt 32 ] && [ ! -b /dev/sde35 ] && [ ! -b /dev/sde6 ]; do
+		sleep 0.25
+		i=$((i + 1))
+	done
 	FW_PART=""
 	[ -b /dev/sde35 ] && FW_PART=/dev/sde35
 	[ -z "$FW_PART" ] && [ -b /dev/sde6 ] && FW_PART=/dev/sde6
@@ -328,23 +341,45 @@ if [ -d /vendor/firmware_mnt/image ]; then
 	ln -sfn /vendor/firmware_mnt/image/qca6750 /lib/firmware/qca6750
 	ln -sfn /vendor/firmware_mnt/image/qca6750/bdwlan.elf /lib/firmware/ath11k/WCN6750/hw1.0/board.bin
 	ln -sfn /vendor/firmware_mnt/image/qca6750/regdb.bin /lib/firmware/ath11k/WCN6750/hw1.0/regdb.bin
-	for j in /vendor/firmware_mnt/image/*.jsn; do
+	for j in /vendor/firmware_mnt/image/*.jsn /vendor/firmware_mnt/image/adsp*; do
 		[ -e "$j" ] && ln -sfn "$j" "/lib/firmware/${j##*/}"
 	done
 	ln -sfn /vendor/firmware_mnt /readonly/vendor/firmware_mnt
 fi
 
+if [ ! -s /lib/firmware/tfa98xx.cnt ] && [ -b /dev/sda6 ]; then
+	modprobe erofs 2>/dev/null || true
+	mkdir -p /tmp/.vendor_a_ro
+	if mount -o ro,loop,offset=5678039040,sizelimit=1269284864 /dev/sda6 /tmp/.vendor_a_ro 2>/dev/null; then
+		[ -s /tmp/.vendor_a_ro/firmware/tfa98xx.cnt ] && install -m 0644 /tmp/.vendor_a_ro/firmware/tfa98xx.cnt /lib/firmware/tfa98xx.cnt
+		umount /tmp/.vendor_a_ro 2>/dev/null || true
+	fi
+	rmdir /tmp/.vendor_a_ro 2>/dev/null || true
+fi
+
 if [ -x /sbin/pd-mapper ] && ! pgrep -x pd-mapper >/dev/null 2>&1; then
-	/sbin/pd-mapper >/run/pd-mapper.log 2>&1 &
+	nohup /sbin/pd-mapper >/run/pd-mapper.log 2>&1 </dev/null &
 fi
 if [ -x /sbin/tqftpserv ] && ! pgrep -x tqftpserv >/dev/null 2>&1; then
-	/sbin/tqftpserv >/run/tqftpserv.log 2>&1 &
+	nohup /sbin/tqftpserv >/run/tqftpserv.log 2>&1 </dev/null &
 fi
-for m in qmi_helpers qcom_pil_info qcom_common qcom_sysmon qcom_q6v5 qcom_q6v5_pas ath11k ath11k_ahb; do
+for m in qmi_helpers qcom_pil_info qcom_common qcom_sysmon qcom_q6v5 qcom_q6v5_pas ath11k ath11k_ahb apr q6prm q6prm-clocks snd-q6apm q6apm-dai q6apm-lpass-dais snd-soc-tfa9873 snd-soc-sc8280xp; do
 	if ! modprobe "${m}" 2>/dev/null && [ -r "/lib/modules/$(uname -r)/${m}.ko" ]; then
 		insmod "/lib/modules/$(uname -r)/${m}.ko" 2>/dev/null || true
 	fi
 done
+
+if command -v amixer >/dev/null 2>&1; then
+	i=0
+	while [ "$i" -lt 32 ] && [ ! -e /proc/asound/card0 ]; do
+		sleep 0.25
+		i=$((i + 1))
+	done
+	if [ -e /proc/asound/card0 ]; then
+		amixer -c 0 cset name="PRIMARY_MI2S_RX Audio Mixer MultiMedia1" 1 >/dev/null 2>&1 || true
+		amixer -c 0 sset "stream0.vol_ctrl0 MultiMedia1 Playback Volu" 8192 >/dev/null 2>&1 || true
+	fi
+fi
 
 if [ -d /sys/class/net/wlan0 ]; then
 	cur_mac=$(cat /sys/class/net/wlan0/address 2>/dev/null || echo "")
@@ -473,6 +508,7 @@ main() {
 		gnome-console nautilus gnome-text-editor gnome-calculator
 		libgl1-mesa-dri libegl-mesa0 libgles2 mesa-utils-bin libinput-bin libinput-tools grim wlr-randr
 		network-manager wpasupplicant iw wireless-regdb bluez rfkill systemd-timesyncd
+		alsa-utils i2c-tools
 		fonts-dejavu-core fonts-lato fonts-noto-core hunspell-en-us
 	)
 	local pkg_csv

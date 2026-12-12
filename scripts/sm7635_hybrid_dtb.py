@@ -161,6 +161,7 @@ def patch_chosen_and_reserved(dts: str) -> str:
     return dts
 
 
+
 def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
     # Extract existing clock/regulator/reset/interrupt phandles before mutating nodes
     xo_board_ph = get_phandle(dts, r'^\t\t\txo_board \{$')
@@ -553,6 +554,7 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
     return dts
 
 
+
 def patch_interconnects(dts: str) -> str:
     # Mainline bcm-voter emitted by patch_rpmh_gcc_smmu_usb under rsc@17a00000
     apps_bcm_ph = get_phandle(dts, r'^\t\t\tbcm-voter \{$')
@@ -588,6 +590,7 @@ def patch_interconnects(dts: str) -> str:
 \t\t}};"""
         dts = replace_node_block(dts, hdr_re, noc_new)
     return dts
+
 
 
 def patch_tlmm_and_display(dts: str) -> str:
@@ -868,6 +871,7 @@ def patch_tlmm_and_display(dts: str) -> str:
     return dts
 
 
+
 def get_reg_phandle(dts: str, reg_name: str) -> str:
     m = re.search(rf'regulator-name = "{re.escape(reg_name)}";[\s\S]*?\bphandle = <([^>]+)>;', dts)
     if not m:
@@ -990,6 +994,7 @@ def patch_ufs(dts: str) -> str:
     return dts
 
 
+
 def patch_wpss_wlan(dts: str) -> str:
     """Enable mainline WPSS remoteproc and WCN6750 AHB WLAN (ath11k_ahb)."""
     intc_ph = get_phandle(dts, r'^\t\tinterrupt-controller@17100000 \{$')
@@ -1075,6 +1080,7 @@ def patch_wpss_wlan(dts: str) -> str:
     dts = replace_node_block(dts, r'^\t\tremoteproc-wpss@9bb00000 \{$', wpss_wifi_new)
     dts = dts.replace('"/soc/remoteproc-wpss@9bb00000"', '"/soc/remoteproc@8a00000"')
     return dts
+
 
 
 def patch_gpu(dts: str) -> str:
@@ -1212,6 +1218,7 @@ def patch_gpu(dts: str) -> str:
     return dts
 
 
+
 def patch_reboot_reason(dts: str) -> str:
     nvmem_cell = get_direct_prop(dts, r'^\t\treboot_reason \{$', "nvmem-cells")
     rbm_new = f"""\t\treboot_reason {{
@@ -1222,6 +1229,116 @@ def patch_reboot_reason(dts: str) -> str:
 \t\t\tmode-recovery = <0x03>;
 \t\t}};"""
     return replace_node_block(dts, r'^\t\treboot_reason \{$', rbm_new)
+
+
+def patch_adsp(dts: str) -> str:
+    """Enable mainline ADSP PAS remoteproc and GPR/Q6APM/Q6PRM children."""
+    pdc_ph = get_phandle(dts, r'^\t\tinterrupt-controller@b220000 \{$')
+    rpmhcc_ph = get_phandle(dts, r'^\t\t\tclock-controller \{$')
+    rpmhpd_ph = get_phandle(dts, r'^\t\t\tpower-controller \{$')
+    lpass_ag_noc_ph = get_phandle(dts, r'^\t\tinterconnect@3C40000 \{$')
+    mc_virt_ph = get_phandle(dts, r'^\t\tinterconnect@1 \{$')
+    aoss_qmp_ph = get_phandle(dts, r'^\t\tpower-controller@c300000 \{$')
+    ipcc_ph = get_phandle(dts, r'^\t\tqcom,ipcc@405000 \{$')
+    smmu_ph = get_phandle(dts, r'^\t\tapps-smmu@15000000 \{$')
+    adspslpi_mem_ph = get_phandle(dts, r'^\t\tadspslpi_region@99300000 \{$')
+    adsp_dtb_mem_ph = get_phandle(dts, r'^\t\tq6_adsp_dtb_region@99280000 \{$')
+
+    m_adsp_smp2p = re.search(r'^\t\tqcom,smp2p-adsp \{[\s\S]*?^\t\t\};', dts, re.M)
+    if not m_adsp_smp2p:
+        raise SystemExit("failed to find qcom,smp2p-adsp block")
+    adsp_smp2p_blk = m_adsp_smp2p.group(0)
+    adsp_out_ph = get_phandle(adsp_smp2p_blk, r'^\t\t\tmaster-kernel \{$')
+    adsp_in_ph = get_phandle(adsp_smp2p_blk, r'^\t\t\tslave-kernel \{$')
+
+    adsp_ph = get_phandle(dts, r'^\t\tremoteproc-adsp@03000000 \{$')
+    gpr_ph = get_phandle(dts, r'^\t\t\t\tqcom,gpr \{$')
+    q6prm_ph = get_phandle(dts, r'^\t\t\t\t\tq6prm \{$')
+    ph_q6apm, ph_q6apmbedai, ph_q6apmdai, ph_q6prmcc = next_phandles(dts, 4)
+
+    adsp_new = f"""\t\tremoteproc@3000000 {{
+\t\t\tcompatible = "qcom,milos-adsp-pas";
+\t\t\treg = <0x03000000 0x00010000>;
+\t\t\tinterrupts-extended = <{pdc_ph} 0x06 0x01 {adsp_in_ph} 0x00 0x01 {adsp_in_ph} 0x01 0x01 {adsp_in_ph} 0x02 0x01 {adsp_in_ph} 0x03 0x01 {adsp_in_ph} 0x07 0x01>;
+\t\t\tinterrupt-names = "wdog", "fatal", "ready", "handover", "stop-ack", "shutdown-ack";
+\t\t\tclocks = <{rpmhcc_ph} 0x00>;
+\t\t\tclock-names = "xo";
+\t\t\tpower-domains = <{rpmhpd_ph} 0x04 {rpmhpd_ph} 0x05>;
+\t\t\tpower-domain-names = "lcx", "lmx";
+\t\t\tinterconnects = <{lpass_ag_noc_ph} 0x00 0x07 {mc_virt_ph} 0x01 0x07>;
+\t\t\tmemory-region = <{adspslpi_mem_ph} {adsp_dtb_mem_ph}>;
+\t\t\tqcom,qmp = <{aoss_qmp_ph}>;
+\t\t\tqcom,smem-states = <{adsp_out_ph} 0x00>;
+\t\t\tqcom,smem-state-names = "stop";
+\t\t\tfirmware-name = "adsp.mdt", "adsp_dtb.mdt";
+\t\t\tstatus = "okay";
+\t\t\tphandle = <{adsp_ph}>;
+
+\t\t\tglink-edge {{
+\t\t\t\tinterrupts-extended = <{ipcc_ph} 0x03 0x00 0x01>;
+\t\t\t\tmboxes = <{ipcc_ph} 0x03 0x00>;
+\t\t\t\tlabel = "lpass";
+\t\t\t\tqcom,remote-pid = <0x02>;
+
+\t\t\t\tgpr {{
+\t\t\t\t\tcompatible = "qcom,gpr";
+\t\t\t\t\tqcom,glink-channels = "adsp_apps";
+\t\t\t\t\tqcom,domain = <0x02>;
+\t\t\t\t\tqcom,intents = <0x200 0x14>;
+\t\t\t\t\t#address-cells = <0x01>;
+\t\t\t\t\t#size-cells = <0x00>;
+\t\t\t\t\tphandle = <{gpr_ph}>;
+
+\t\t\t\t\tservice@1 {{
+\t\t\t\t\t\tcompatible = "qcom,q6apm";
+\t\t\t\t\t\treg = <0x01>;
+\t\t\t\t\t\t#sound-dai-cells = <0x00>;
+\t\t\t\t\t\tqcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+\t\t\t\t\t\tphandle = <{ph_q6apm}>;
+
+\t\t\t\t\t\tbedais {{
+\t\t\t\t\t\t\tcompatible = "qcom,q6apm-lpass-dais";
+\t\t\t\t\t\t\t#sound-dai-cells = <0x01>;
+\t\t\t\t\t\t\t#address-cells = <0x01>;
+\t\t\t\t\t\t\t#size-cells = <0x00>;
+\t\t\t\t\t\t\tphandle = <{ph_q6apmbedai}>;
+
+\t\t\t\t\t\t\tdai@10 {{
+\t\t\t\t\t\t\t\treg = <0x10>;
+\t\t\t\t\t\t\t\tclocks = <{ph_q6prmcc} 0x01 0x01>;
+\t\t\t\t\t\t\t\tclock-names = "bclk";
+\t\t\t\t\t\t\t}};
+\t\t\t\t\t\t}};
+
+\t\t\t\t\t\tdais {{
+\t\t\t\t\t\t\tcompatible = "qcom,q6apm-dais";
+\t\t\t\t\t\t\tiommus = <{smmu_ph} 0x1001 0x00 {smmu_ph} 0x1061 0x00>;
+\t\t\t\t\t\t\tphandle = <{ph_q6apmdai}>;
+\t\t\t\t\t\t}};
+\t\t\t\t\t}};
+
+\t\t\t\t\tservice@2 {{
+\t\t\t\t\t\tcompatible = "qcom,q6prm";
+\t\t\t\t\t\treg = <0x02>;
+\t\t\t\t\t\tqcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+\t\t\t\t\t\tphandle = <{q6prm_ph}>;
+
+\t\t\t\t\t\tclock-controller {{
+\t\t\t\t\t\t\tcompatible = "qcom,q6prm-lpass-clocks";
+\t\t\t\t\t\t\t#clock-cells = <0x02>;
+\t\t\t\t\t\t\tphandle = <{ph_q6prmcc}>;
+\t\t\t\t\t\t}};
+\t\t\t\t\t}};
+\t\t\t\t}};
+\t\t\t}};
+\t\t}};"""
+    dts = replace_node_block(dts, r'^\t\tremoteproc-adsp@03000000 \{$', adsp_new)
+    dts = dts.replace('"/soc/remoteproc-adsp@03000000/glink-edge/qcom,gpr/q6prm"', '"/soc/remoteproc@3000000/glink-edge/gpr/service@2"')
+    dts = dts.replace('"/soc/remoteproc-adsp@03000000/glink-edge/qcom,gpr"', '"/soc/remoteproc@3000000/glink-edge/gpr"')
+    dts = dts.replace('"/soc/remoteproc-adsp@03000000/glink-edge"', '"/soc/remoteproc@3000000/glink-edge"')
+    dts = dts.replace('"/soc/remoteproc-adsp@03000000"', '"/soc/remoteproc@3000000"')
+    return dts
+
 
 
 def patch_touch(dts: str) -> str:
@@ -1340,6 +1457,179 @@ def patch_touch(dts: str) -> str:
     return dts
 
 
+
+def patch_audio_i2c(dts: str) -> str:
+    """Enable gpi_dma1, i2c@898000 (TFA9873 L/R), i2s0 pinctrl, and root sound card."""
+    tlmm_ph = get_phandle(dts, r'^\t\tpinctrl@f100000 \{$')
+    smmu_ph = get_phandle(dts, r'^\t\tapps-smmu@15000000 \{$')
+    gcc_ph = get_phandle(dts, r'^\t\tclock-controller@100000 \{$')
+    clk_virt_ph = get_phandle(dts, r'^\t\tinterconnect@0 \{$')
+    mc_virt_ph = get_phandle(dts, r'^\t\tinterconnect@1 \{$')
+    cnoc_cfg_ph = get_phandle(dts, r'^\t\tinterconnect@1600000 \{$')
+    aggre1_noc_ph = get_phandle(dts, r'^\t\tinterconnect@16E0000 \{$')
+    gem_noc_ph = get_phandle(dts, r'^\t\tinterconnect@24100000 \{$')
+    gpi1_ph = get_phandle(dts, r'^\t\tqcom,gpi-dma@800000 \{$')
+    gpi1_irqs = get_direct_prop(dts, r'^\t\tqcom,gpi-dma@800000 \{$', "interrupts")
+    qup1_ph = get_phandle(dts, r'^\t\tqcom,qupv3_1_geni_se@8c0000 \{$')
+    i2c13_ph = get_phandle(dts, r'^\t\t\ti2c@898000 \{$')
+    q6apm_ph = get_phandle(dts, r'^\t\t\t\t\tservice@1 \{$')
+    q6apmbedai_ph = get_phandle(dts, r'^\t\t\t\t\t\tbedais \{$')
+    ph_i2c13_dc, ph_i2s0_act, ph_tfa_l, ph_tfa_r = next_phandles(dts, 4)
+
+    anchor_re = r'(\t\t\tts-active-state \{\n[\s\S]*?\t\t\t\};)'
+    pinctrl_extra = f"""\\1
+
+\t\t\tqup-i2c13-data-clk-state {{
+\t\t\t\tpins = "gpio59", "gpio60";
+\t\t\t\tfunction = "qup1_se6";
+\t\t\t\tdrive-strength = <0x02>;
+\t\t\t\tbias-pull-up;
+\t\t\t\tphandle = <{ph_i2c13_dc}>;
+\t\t\t}};
+
+\t\t\ti2s0-active-state {{
+\t\t\t\tphandle = <{ph_i2s0_act}>;
+
+\t\t\t\tsck-pins {{
+\t\t\t\t\tpins = "gpio15";
+\t\t\t\t\tfunction = "i2s0_sck";
+\t\t\t\t\tdrive-strength = <0x08>;
+\t\t\t\t\tbias-disable;
+\t\t\t\t}};
+
+\t\t\t\tdata0-pins {{
+\t\t\t\t\tpins = "gpio16";
+\t\t\t\t\tfunction = "i2s0_data0";
+\t\t\t\t\tdrive-strength = <0x08>;
+\t\t\t\t\tbias-disable;
+\t\t\t\t}};
+
+\t\t\t\tdata1-pins {{
+\t\t\t\t\tpins = "gpio17";
+\t\t\t\t\tfunction = "i2s0_data1";
+\t\t\t\t\tdrive-strength = <0x08>;
+\t\t\t\t\tbias-disable;
+\t\t\t\t}};
+
+\t\t\t\tws-pins {{
+\t\t\t\t\tpins = "gpio18";
+\t\t\t\t\tfunction = "i2s0_ws";
+\t\t\t\t\tdrive-strength = <0x08>;
+\t\t\t\t\tbias-disable;
+\t\t\t\t}};
+\t\t\t}};"""
+    dts, n = re.subn(anchor_re, pinctrl_extra, dts, count=1, flags=re.M)
+    if n != 1:
+        raise SystemExit("failed to insert i2c13/i2s0 pinctrl states under pinctrl@f100000")
+
+    gpi1_new = f"""\t\tdma-controller@800000 {{
+\t\t\tcompatible = "qcom,milos-gpi-dma", "qcom,sm6350-gpi-dma";
+\t\t\treg = <0x00800000 0x00060000>;
+\t\t\tinterrupts = <{gpi1_irqs}>;
+\t\t\tdma-channels = <0x0c>;
+\t\t\tdma-channel-mask = <0x3f>;
+\t\t\t#dma-cells = <0x03>;
+\t\t\tiommus = <{smmu_ph} 0x36 0x00>;
+\t\t\tdma-coherent;
+\t\t\tstatus = "okay";
+\t\t\tphandle = <{gpi1_ph}>;
+\t\t}};"""
+    dts = replace_node_block(dts, r'^\t\tqcom,gpi-dma@800000 \{$', gpi1_new)
+
+    qup1_new = f"""\t\tgeniqup@8c0000 {{
+\t\t\tcompatible = "qcom,geni-se-qup";
+\t\t\treg = <0x008c0000 0x00002000>;
+\t\t\tclocks = <{gcc_ph} 0x72 {gcc_ph} 0x73>;
+\t\t\tclock-names = "m-ahb", "s-ahb";
+\t\t\tinterconnects = <{clk_virt_ph} 0x01 0x07 {clk_virt_ph} 0x03 0x07>;
+\t\t\tinterconnect-names = "qup-core";
+\t\t\tiommus = <{smmu_ph} 0x23 0x00>;
+\t\t\tdma-coherent;
+\t\t\t#address-cells = <0x01>;
+\t\t\t#size-cells = <0x01>;
+\t\t\tranges;
+\t\t\tstatus = "okay";
+\t\t\tphandle = <{qup1_ph}>;
+
+\t\t\ti2c@898000 {{
+\t\t\t\tcompatible = "qcom,geni-i2c";
+\t\t\t\treg = <0x00898000 0x00004000>;
+\t\t\t\tinterrupts = <0x00 0x1cd 0x04>;
+\t\t\t\tclocks = <{gcc_ph} 0x6e>;
+\t\t\t\tclock-names = "se";
+\t\t\t\tinterconnects = <{clk_virt_ph} 0x01 0x07 {clk_virt_ph} 0x03 0x07 {gem_noc_ph} 0x02 0x03 {cnoc_cfg_ph} 0x12 0x03 {aggre1_noc_ph} 0x00 0x07 {mc_virt_ph} 0x01 0x07>;
+\t\t\t\tinterconnect-names = "qup-core", "qup-config", "qup-memory";
+\t\t\t\tdmas = <{gpi1_ph} 0x00 0x06 0x03 {gpi1_ph} 0x01 0x06 0x03>;
+\t\t\t\tdma-names = "tx", "rx";
+\t\t\t\tpinctrl-0 = <{ph_i2c13_dc}>;
+\t\t\t\tpinctrl-names = "default";
+\t\t\t\t#address-cells = <0x01>;
+\t\t\t\t#size-cells = <0x00>;
+\t\t\t\tstatus = "okay";
+\t\t\t\tphandle = <{i2c13_ph}>;
+
+\t\t\t\tamplifier@34 {{
+\t\t\t\t\tcompatible = "nxp,tfa9873";
+\t\t\t\t\treg = <0x34>;
+\t\t\t\t\treset-gpios = <{tlmm_ph} 0x8d 0x00>;
+\t\t\t\t\tsound-name-prefix = "Left";
+\t\t\t\t\t#sound-dai-cells = <0x00>;
+\t\t\t\t\tphandle = <{ph_tfa_l}>;
+\t\t\t\t}};
+
+\t\t\t\tamplifier@35 {{
+\t\t\t\t\tcompatible = "nxp,tfa9873";
+\t\t\t\t\treg = <0x35>;
+\t\t\t\t\treset-gpios = <{tlmm_ph} 0x8e 0x00>;
+\t\t\t\t\tsound-name-prefix = "Right";
+\t\t\t\t\t#sound-dai-cells = <0x00>;
+\t\t\t\t\tphandle = <{ph_tfa_r}>;
+\t\t\t\t}};
+\t\t\t}};
+\t\t}};"""
+    dts = replace_node_block(dts, r'^\t\tqcom,qupv3_1_geni_se@8c0000 \{$', qup1_new)
+    dts = dts.replace('"/soc/qcom,qupv3_1_geni_se@8c0000/i2c@898000"', '"/soc/geniqup@8c0000/i2c@898000"')
+    dts = dts.replace('"/soc/qcom,qupv3_1_geni_se@8c0000"', '"/soc/geniqup@8c0000"')
+
+    sound_node = f"""\tsound {{
+\t\tcompatible = "nothing,asteroids-pro-sndcard";
+\t\tmodel = "nothing-asteroids-pro";
+\t\tpinctrl-0 = <{ph_i2s0_act}>;
+\t\tpinctrl-names = "default";
+
+\t\tpri-mi2s-playback-dai-link {{
+\t\t\tlink-name = "Primary MI2S Playback";
+
+\t\t\tcpu {{
+\t\t\t\tsound-dai = <{q6apmbedai_ph} 0x10>;
+\t\t\t}};
+
+\t\t\tplatform {{
+\t\t\t\tsound-dai = <{q6apm_ph}>;
+\t\t\t}};
+
+\t\t\tcodec {{
+\t\t\t\tsound-dai = <{ph_tfa_l} {ph_tfa_r}>;
+\t\t\t}};
+\t\t}};
+\t}};
+}};"""
+    dts, n = re.subn(r'\n\};\s*\Z', '\n\n' + sound_node + '\n', dts, count=1)
+    if n != 1:
+        raise SystemExit("failed to insert root sound node")
+    return dts
+
+
+def patch_disable_stock_pmic_glink(dts: str) -> str:
+    """Disable stock Android pmic_glink nodes so ucsi_glink/battmgr wait for mainline DT (#20)."""
+    for pat in (r'^\t\tqcom,pmic_glink \{$', r'^\t\tqcom,pmic_glink_log \{$'):
+        m = re.search(pat, dts, flags=re.M)
+        if m:
+            pos = dts.find("{", m.start()) + 1
+            dts = dts[:pos] + '\n\t\t\tstatus = "disabled";' + dts[pos:]
+    return dts
+
+
 def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.Path, out_dtb: pathlib.Path | None) -> None:
     raw = stock_vboot_path.read_bytes()
     stock = lzma.decompress(raw) if stock_vboot_path.suffix == ".xz" else raw
@@ -1383,7 +1673,10 @@ def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.P
         dts = patch_wpss_wlan(dts)
         dts = patch_gpu(dts)
         dts = patch_reboot_reason(dts)
+        dts = patch_adsp(dts)
         dts = patch_touch(dts)
+        dts = patch_audio_i2c(dts)
+        dts = patch_disable_stock_pmic_glink(dts)
 
         patched_dts.write_text(dts)
         subprocess.check_call(["dtc", "-q", "-@", "-I", "dts", "-O", "dtb", "-o", str(patched_dtb), str(patched_dts)])
