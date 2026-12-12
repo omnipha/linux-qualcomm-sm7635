@@ -188,6 +188,7 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
     repeater_ph = get_phandle(dts, r'^\t\t\t\teusb2-repeater@fd00 \{$')
     hsphy_ph = get_phandle(dts, r'^\t\thsphy@88e3000 \{$')
     ssusb_ph = get_phandle(dts, r'^\t\tssusb@a600000 \{$')
+    ufsphy_ph = get_phandle(dts, r'^\t\tufsphy_mem@1d80000 \{$')
 
     (
         ph_vph,
@@ -205,9 +206,11 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
         ph_bob,
         ph_l7b,
         ph_l9b,
+        ph_l12b,
         ph_l17b,
         ph_l19b,
-    ) = next_phandles(dts, 17)
+        ph_l4f,
+    ) = next_phandles(dts, 19)
 
     # Root fixed supply vph_pwr for RPMh regulators
     vph_node = f"""\tregulator-vph-pwr {{
@@ -383,6 +386,14 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
 \t\t\t\t\tphandle = <{ph_l9b}>;
 \t\t\t\t}};
 
+\t\t\t\tldo12 {{
+\t\t\t\t\tregulator-name = "vreg_l12b";
+\t\t\t\t\tregulator-min-microvolt = <0x2d0b40>;
+\t\t\t\t\tregulator-max-microvolt = <0x2d0b40>;
+\t\t\t\t\tregulator-initial-mode = <0x03>;
+\t\t\t\t\tphandle = <{ph_l12b}>;
+\t\t\t\t}};
+
 \t\t\t\tldo17 {{
 \t\t\t\t\tregulator-name = "vreg_l17b";
 \t\t\t\t\tregulator-min-microvolt = <0x2f5d00>;
@@ -399,6 +410,20 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
 \t\t\t\t\tphandle = <{ph_l19b}>;
 \t\t\t\t}};
 \t\t\t}};
+
+\t\t\tregulators-2 {{
+\t\t\t\tcompatible = "qcom,pmr735b-rpmh-regulators";
+\t\t\t\tvdd-l4-supply = <{ph_s1b}>;
+\t\t\t\tqcom,pmic-id = "f";
+
+\t\t\t\tldo4 {{
+\t\t\t\t\tregulator-name = "vreg_l4f";
+\t\t\t\t\tregulator-min-microvolt = <0x19f0a0>;
+\t\t\t\t\tregulator-max-microvolt = <0x1dc160>;
+\t\t\t\t\tregulator-initial-mode = <0x03>;
+\t\t\t\t\tphandle = <{ph_l4f}>;
+\t\t\t\t}};
+\t\t\t}};
 \t\t}};"""
     dts = replace_node_block(dts, r'^\t\trsc@17a00000 \{$', rsc_new)
 
@@ -406,7 +431,7 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
     gcc_new = f"""\t\tclock-controller@100000 {{
 \t\t\tcompatible = "qcom,milos-gcc";
 \t\t\treg = <0x100000 0x1f4200>;
-\t\t\tclocks = <{xo_ref} {sleep_clk} {pcie0} {pcie1} {ufs_rx0} {ufs_rx1} {ufs_tx0} {usb3_pipe}>;
+\t\t\tclocks = <{xo_ref} {sleep_clk} {pcie0} {pcie1} {ufsphy_ph} 0x00 {ufsphy_ph} 0x01 {ufsphy_ph} 0x02 {usb3_pipe}>;
 \t\t\tpower-domains = <{ph_rpmhpd} 0x00>;
 \t\t\t#clock-cells = <0x01>;
 \t\t\t#reset-cells = <0x01>;
@@ -822,6 +847,128 @@ def patch_tlmm_and_display(dts: str) -> str:
     return dts
 
 
+def get_reg_phandle(dts: str, reg_name: str) -> str:
+    m = re.search(rf'regulator-name = "{re.escape(reg_name)}";[\s\S]*?\bphandle = <([^>]+)>;', dts)
+    if not m:
+        raise SystemExit(f"failed to find regulator phandle for {reg_name}")
+    return m.group(1)
+
+
+def patch_ufs(dts: str) -> str:
+    """Enable mainline TCSR, UFS QMP PHY, inline crypto engine, and UFS HC."""
+    rpmhcc_ph = get_phandle(dts, r'^\t\t\tclock-controller \{$')
+    gcc_ph = get_phandle(dts, r'^\t\tclock-controller@100000 \{$')
+    smmu_ph = get_phandle(dts, r'^\t\tapps-smmu@15000000 \{$')
+    tlmm_ph = get_phandle(dts, r'^\t\tpinctrl@f100000 \{$')
+    aggre1_ph = get_phandle(dts, r'^\t\tinterconnect@16E0000 \{$')
+    mc_virt_ph = get_phandle(dts, r'^\t\tinterconnect@1 \{$')
+    gem_noc_ph = get_phandle(dts, r'^\t\tinterconnect@24100000 \{$')
+    cnoc_cfg_ph = get_phandle(dts, r'^\t\tinterconnect@1600000 \{$')
+    tcsr_ph = get_phandle(dts, r'^\t\tclock-controller@1f40000 \{$')
+    ufsphy_ph = get_phandle(dts, r'^\t\tufsphy_mem@1d80000 \{$')
+    ufshc_ph = get_phandle(dts, r'^\t\tufshc@1d84000 \{$')
+    opp_64_ph = get_phandle(dts, r'^\t\t\t\t\topp-64 \{$')
+    opp_128_ph = get_phandle(dts, r'^\t\t\t\t\topp-128 \{$')
+    opp_256_ph = get_phandle(dts, r'^\t\t\t\t\topp-256 \{$')
+    l2b_ph = get_reg_phandle(dts, "vreg_l2b")
+    l4b_ph = get_reg_phandle(dts, "vreg_l4b")
+    l12b_ph = get_reg_phandle(dts, "vreg_l12b")
+    l4f_ph = get_reg_phandle(dts, "vreg_l4f")
+    ph_ice, ph_ufs_opp = next_phandles(dts, 2)
+
+    tcsr_new = f"""\t\tclock-controller@1fc0000 {{
+\t\t\tcompatible = "qcom,milos-tcsr", "syscon";
+\t\t\treg = <0x1fc0000 0xa0000>;
+\t\t\tclocks = <{rpmhcc_ph} 0x00>;
+\t\t\t#clock-cells = <0x01>;
+\t\t\t#reset-cells = <0x01>;
+\t\t\tphandle = <{tcsr_ph}>;
+\t\t}};"""
+    dts = replace_node_block(dts, r'^\t\tclock-controller@1f40000 \{$', tcsr_new)
+    dts = replace_node_block(dts, r'^\t\tsyscon@1fc0000 \{$', "")
+
+    ufsphy_new = f"""\t\tphy@1d80000 {{
+\t\t\tcompatible = "qcom,milos-qmp-ufs-phy";
+\t\t\treg = <0x1d80000 0x2000>;
+\t\t\tclocks = <{rpmhcc_ph} 0x00 {gcc_ph} 0x83 {tcsr_ph} 0x02>;
+\t\t\tclock-names = "ref", "ref_aux", "qref";
+\t\t\tresets = <{ufshc_ph} 0x00>;
+\t\t\treset-names = "ufsphy";
+\t\t\tpower-domains = <{gcc_ph} 0x05>;
+\t\t\tvdda-phy-supply = <{l2b_ph}>;
+\t\t\tvdda-pll-supply = <{l4b_ph}>;
+\t\t\t#clock-cells = <0x01>;
+\t\t\t#phy-cells = <0x00>;
+\t\t\tstatus = "okay";
+\t\t\tphandle = <{ufsphy_ph}>;
+\t\t}};"""
+    dts = replace_node_block(dts, r'^\t\tufsphy_mem@1d80000 \{$', ufsphy_new)
+
+    ufshc_new = f"""\t\tcrypto@1d88000 {{
+\t\t\tcompatible = "qcom,milos-inline-crypto-engine", "qcom,inline-crypto-engine";
+\t\t\treg = <0x1d88000 0x18000>;
+\t\t\tclocks = <{gcc_ph} 0x80 {gcc_ph} 0x7c>;
+\t\t\tclock-names = "core", "iface";
+\t\t\tpower-domains = <{gcc_ph} 0x04>;
+\t\t\tphandle = <{ph_ice}>;
+\t\t}};
+
+\t\tufshc@1d84000 {{
+\t\t\tcompatible = "qcom,milos-ufshc", "qcom,ufshc", "jedec,ufs-2.0";
+\t\t\treg = <0x1d84000 0x3000>;
+\t\t\tinterrupts = <0x00 0x109 0x04>;
+\t\t\tclocks = <{gcc_ph} 0x7d {gcc_ph} 0x08 {gcc_ph} 0x7c {gcc_ph} 0x8c {tcsr_ph} 0x03 {gcc_ph} 0x8a {gcc_ph} 0x86 {gcc_ph} 0x88>;
+\t\t\tclock-names = "core_clk", "bus_aggr_clk", "iface_clk", "core_clk_unipro", "ref_clk", "tx_lane0_sync_clk", "rx_lane0_sync_clk", "rx_lane1_sync_clk";
+\t\t\tresets = <{gcc_ph} 0x15>;
+\t\t\treset-names = "rst";
+\t\t\tinterconnects = <{aggre1_ph} 0x01 0x07 {mc_virt_ph} 0x01 0x07 {gem_noc_ph} 0x02 0x03 {cnoc_cfg_ph} 0x17 0x03>;
+\t\t\tinterconnect-names = "ufs-ddr", "cpu-ufs";
+\t\t\tpower-domains = <{gcc_ph} 0x04>;
+\t\t\trequired-opps = <{opp_256_ph}>;
+\t\t\toperating-points-v2 = <{ph_ufs_opp}>;
+\t\t\tiommus = <{smmu_ph} 0x60 0x00>;
+\t\t\tdma-coherent;
+\t\t\tlanes-per-direction = <0x02>;
+\t\t\tqcom,ice = <{ph_ice}>;
+\t\t\tphys = <{ufsphy_ph}>;
+\t\t\tphy-names = "ufsphy";
+\t\t\t#reset-cells = <0x01>;
+\t\t\treset-gpios = <{tlmm_ph} 0xa7 0x01>;
+\t\t\tvcc-supply = <{l12b_ph}>;
+\t\t\tvcc-max-microamp = <0xc3500>;
+\t\t\tvccq2-supply = <{l4f_ph}>;
+\t\t\tvccq2-max-microamp = <0xb71b0>;
+\t\t\tstatus = "okay";
+\t\t\tphandle = <{ufshc_ph}>;
+
+\t\t\topp-table {{
+\t\t\t\tcompatible = "operating-points-v2";
+\t\t\t\tphandle = <{ph_ufs_opp}>;
+
+\t\t\t\topp-75000000 {{
+\t\t\t\t\topp-hz = <0x00 0x47868c0 0x00 0x00 0x00 0x00 0x00 0x47868c0 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00>;
+\t\t\t\t\trequired-opps = <{opp_64_ph}>;
+\t\t\t\t}};
+
+\t\t\t\topp-150000000 {{
+\t\t\t\t\topp-hz = <0x00 0x8f0d180 0x00 0x00 0x00 0x00 0x00 0x8f0d180 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00>;
+\t\t\t\t\trequired-opps = <{opp_128_ph}>;
+\t\t\t\t}};
+
+\t\t\t\topp-300000000 {{
+\t\t\t\t\topp-hz = <0x00 0x11e1a300 0x00 0x00 0x00 0x00 0x00 0x11e1a300 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00>;
+\t\t\t\t\trequired-opps = <{opp_256_ph}>;
+\t\t\t\t}};
+\t\t\t}};
+\t\t}};"""
+    dts = replace_node_block(dts, r'^\t\tufshc@1d84000 \{$', ufshc_new)
+
+    dts = dts.replace('"/soc/clock-controller@1f40000"', '"/soc/clock-controller@1fc0000"')
+    dts = dts.replace('"/soc/syscon@1fc0000"', '"/soc/clock-controller@1fc0000"')
+    dts = dts.replace('"/soc/ufsphy_mem@1d80000"', '"/soc/phy@1d80000"')
+    return dts
+
+
 def patch_reboot_reason(dts: str) -> str:
     nvmem_cell = get_direct_prop(dts, r'^\t\treboot_reason \{$', "nvmem-cells")
     rbm_new = f"""\t\treboot_reason {{
@@ -873,6 +1020,7 @@ def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.P
         dts = patch_rpmh_gcc_smmu_usb(dts)
         dts = patch_interconnects(dts)
         dts = patch_tlmm_and_display(dts)
+        dts = patch_ufs(dts)
         dts = patch_reboot_reason(dts)
 
         patched_dts.write_text(dts)
