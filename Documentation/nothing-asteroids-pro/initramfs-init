@@ -120,6 +120,61 @@ if [ -x /bin/dropbear ]; then
 	fi
 fi
 
+# Stage runtime firmware from stock modem partition (read-only) and bring up WPSS + WLAN.
+for _w in $(seq 1 40); do
+	[ -b /dev/sde35 ] || [ -b /dev/sde6 ] && break
+	sleep 0.1
+done
+FW_PART=""
+[ -b /dev/sde35 ] && FW_PART=/dev/sde35
+[ -z "$FW_PART" ] && [ -b /dev/sde6 ] && FW_PART=/dev/sde6
+if [ -n "$FW_PART" ]; then
+	mkdir -p /vendor/firmware_mnt /lib/firmware/ath11k/WCN6750/hw1.0 \
+		/readonly/vendor /var/lib/tqftpserv /var/run/wpa_supplicant
+	if mount -t vfat -o ro "$FW_PART" /vendor/firmware_mnt 2>/dev/null; then
+		log "Mounted stock firmware read-only from $FW_PART"
+		ln -sfn /vendor/firmware_mnt/image/qca6750 /lib/firmware/qca6750
+		ln -sfn /vendor/firmware_mnt/image/qca6750/bdwlan.elf /lib/firmware/ath11k/WCN6750/hw1.0/board.bin
+		ln -sfn /vendor/firmware_mnt/image/qca6750/regdb.bin /lib/firmware/ath11k/WCN6750/hw1.0/regdb.bin
+		for j in /vendor/firmware_mnt/image/*.jsn; do
+			[ -e "$j" ] && ln -sfn "$j" "/lib/firmware/${j##*/}"
+		done
+		ln -sfn /vendor/firmware_mnt /readonly/vendor/firmware_mnt
+	else
+		log "WARN: failed to mount $FW_PART read-only"
+	fi
+fi
+
+[ -x /sbin/pd-mapper ] && /sbin/pd-mapper >/run/pd-mapper.log 2>&1 &
+[ -x /sbin/tqftpserv ] && /sbin/tqftpserv >/run/tqftpserv.log 2>&1 &
+
+for m in qmi_helpers.ko qcom_pil_info.ko qcom_common.ko qcom_sysmon.ko qcom_q6v5.ko; do
+	[ -r "/lib/modules/$m" ] && insmod "/lib/modules/$m" 2>/dev/null || true
+done
+if [ -r /lib/modules/qcom_q6v5_pas.ko ] && [ -r /lib/modules/ath11k_ahb.ko ]; then
+	(
+		for m in qcom_q6v5_pas.ko ath11k.ko ath11k_ahb.ko; do
+			[ -r "/lib/modules/$m" ] && insmod "/lib/modules/$m" >/dev/null 2>&1 || true
+		done
+		for _w in $(seq 1 40); do
+			[ -d /sys/class/net/wlan0 ] && break
+			sleep 0.5
+		done
+		if [ -d /sys/class/net/wlan0 ]; then
+			cur_mac=$(cat /sys/class/net/wlan0/address 2>/dev/null || echo "")
+			if [ -z "$cur_mac" ] || [ "$cur_mac" = "00:00:00:00:00:00" ]; then
+				ser=$(tr -dc '0-9' </sys/devices/soc0/serial_number 2>/dev/null || echo 763503)
+				n=$((ser & 0xffffffff))
+				mac=$(printf '02:00:%02x:%02x:%02x:%02x' $(((n >> 24) & 255)) $(((n >> 16) & 255)) $(((n >> 8) & 255)) $((n & 255)))
+				ip link set dev wlan0 address "$mac" 2>/dev/null || true
+			fi
+			ip link set dev wlan0 up 2>/dev/null || true
+			[ -x /bin/iw ] && /bin/iw dev wlan0 set power_save off 2>/dev/null || true
+			log "WLAN interface wlan0 ready (phy0, WCN6750)"
+		fi
+	) &
+fi
+
 # Unblank fb0 explicitly on cold boot (fbmem defaults to FB_BLANK_POWERDOWN=4).
 [ -w /sys/class/graphics/fb0/blank ] && echo 0 >/sys/class/graphics/fb0/blank 2>/dev/null || true
 

@@ -233,3 +233,12 @@
 
 	status = "okay";
 };
+
+&remoteproc_wpss {
+	firmware-name = "qca6750/wpss.mdt";
+	status = "okay";
+};
+
+&wifi {
+	status = "okay";
+};

@@ -1,0 +1,27 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -u
+
+case "${1:-}" in
+	deconfig)
+		ip addr flush dev "$interface" 2>/dev/null || true
+		ip link set dev "$interface" up 2>/dev/null || true
+		;;
+	bound|renew)
+		ip addr flush dev "$interface" 2>/dev/null || true
+		ip addr add "${ip}/${mask:-24}" dev "$interface"
+		if [ -n "${router:-}" ]; then
+			while ip route del default dev "$interface" 2>/dev/null; do :; done
+			for r in $router; do
+				ip route add default via "$r" dev "$interface" 2>/dev/null && break
+			done
+		fi
+		if [ -n "${dns:-}" ]; then
+			: >/etc/resolv.conf
+			for d in $dns; do
+				printf 'nameserver %s\n' "$d" >>/etc/resolv.conf
+			done
+		fi
+		;;
+esac
+exit 0

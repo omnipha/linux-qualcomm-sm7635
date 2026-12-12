@@ -319,6 +319,7 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
 \t\t\t\t\tregulator-min-microvolt = <0x1b7740>;
 \t\t\t\t\tregulator-max-microvolt = <0x1fbd00>;
 \t\t\t\t\tregulator-initial-mode = <0x03>;
+\t\t\t\t\tregulator-always-on;
 \t\t\t\t\tphandle = <{ph_s1b}>;
 \t\t\t\t}};
 
@@ -327,6 +328,7 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
 \t\t\t\t\tregulator-min-microvolt = <0x132a40>;
 \t\t\t\t\tregulator-max-microvolt = <0x157c00>;
 \t\t\t\t\tregulator-initial-mode = <0x03>;
+\t\t\t\t\tregulator-always-on;
 \t\t\t\t\tphandle = <{ph_s2b}>;
 \t\t\t\t}};
 
@@ -335,6 +337,7 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
 \t\t\t\t\tregulator-min-microvolt = <0xd6d80>;
 \t\t\t\t\tregulator-max-microvolt = <0xfde80>;
 \t\t\t\t\tregulator-initial-mode = <0x03>;
+\t\t\t\t\tregulator-always-on;
 \t\t\t\t\tphandle = <{ph_s3b}>;
 \t\t\t\t}};
 
@@ -969,6 +972,93 @@ def patch_ufs(dts: str) -> str:
     return dts
 
 
+def patch_wpss_wlan(dts: str) -> str:
+    """Enable mainline WPSS remoteproc and WCN6750 AHB WLAN (ath11k_ahb)."""
+    intc_ph = get_phandle(dts, r'^\t\tinterrupt-controller@17100000 \{$')
+    rpmhcc_ph = get_phandle(dts, r'^\t\t\tclock-controller \{$')
+    rpmhpd_ph = get_phandle(dts, r'^\t\t\tpower-controller \{$')
+    smmu_ph = get_phandle(dts, r'^\t\tapps-smmu@15000000 \{$')
+    ipcc_ph = get_phandle(dts, r'^\t\tqcom,ipcc@405000 \{$')
+    wpss_mem_ph = get_phandle(dts, r'^\t\twpss_region@9bb00000 \{$')
+    aoss_qmp_ph = get_phandle(dts, r'^\t\tpower-controller@c300000 \{$')
+    m_wpss_smp2p = re.search(r'^\t\tqcom,smp2p-wpss \{[\s\S]*?^\t\t\};', dts, re.M)
+    if not m_wpss_smp2p:
+        raise SystemExit("failed to find qcom,smp2p-wpss block")
+    wpss_smp2p_blk = m_wpss_smp2p.group(0)
+    wpss_out_ph = get_phandle(wpss_smp2p_blk, r'^\t\t\tmaster-kernel \{$')
+    wpss_in_ph = get_phandle(wpss_smp2p_blk, r'^\t\t\tslave-kernel \{$')
+    wpss_ph = get_phandle(dts, r'^\t\tremoteproc-wpss@9bb00000 \{$')
+    ph_wlan_smp2p_out, ph_wifi = next_phandles(dts, 2)
+
+    # Keep WCN6750 2.2V IPA/RFA rail powered (pmr735b GPIO 1)
+    dts, n = re.subn(
+        r'(\t\tpm3001a-s1j \{[\s\S]*?)(\t\t\tphandle = <[^>]+>;)',
+        r'\1\t\t\tregulator-always-on;\n\t\t\tregulator-boot-on;\n\2',
+        dts,
+        count=1,
+    )
+    if n != 1:
+        raise SystemExit("failed to enable always-on on pm3001a-s1j")
+
+    # Add WLAN outbound smp2p entry inside qcom,smp2p-wpss
+    dts, n = re.subn(
+        r'(\t\tqcom,smp2p-wpss \{[\s\S]*?\t\t\tslave-kernel \{[\s\S]*?\t\t\t\};)',
+        rf"""\1
+
+\t\t\twlan-ap-to-wpss {{
+\t\t\t\tqcom,entry-name = "wlan";
+\t\t\t\t#qcom,smem-state-cells = <0x01>;
+\t\t\t\tphandle = <{ph_wlan_smp2p_out}>;
+\t\t\t}};""",
+        dts,
+        count=1,
+    )
+    if n != 1:
+        raise SystemExit("failed to add wlan-ap-to-wpss under qcom,smp2p-wpss")
+
+    irqs = " ".join(f"0x00 0x{0x300 + i:03x} 0x01" for i in range(32))
+    wpss_wifi_new = f"""\t\tremoteproc@8a00000 {{
+\t\t\tcompatible = "qcom,milos-wpss-pas";
+\t\t\treg = <0x8a00000 0x10000>;
+\t\t\tinterrupts-extended = <{intc_ph} 0x00 0x243 0x01 {wpss_in_ph} 0x00 0x01 {wpss_in_ph} 0x01 0x01 {wpss_in_ph} 0x02 0x01 {wpss_in_ph} 0x03 0x01 {wpss_in_ph} 0x07 0x01>;
+\t\t\tinterrupt-names = "wdog", "fatal", "ready", "handover", "stop-ack", "shutdown-ack";
+\t\t\tclocks = <{rpmhcc_ph} 0x00>;
+\t\t\tclock-names = "xo";
+\t\t\tpower-domains = <{rpmhpd_ph} 0x00 {rpmhpd_ph} 0x08>;
+\t\t\tpower-domain-names = "cx", "mx";
+\t\t\tmemory-region = <{wpss_mem_ph}>;
+\t\t\tqcom,qmp = <{aoss_qmp_ph}>;
+\t\t\tqcom,smem-states = <{wpss_out_ph} 0x00>;
+\t\t\tqcom,smem-state-names = "stop";
+\t\t\tfirmware-name = "qca6750/wpss.mdt";
+\t\t\tstatus = "okay";
+\t\t\tphandle = <{wpss_ph}>;
+
+\t\t\tglink-edge {{
+\t\t\t\tinterrupts-extended = <{ipcc_ph} 0x18 0x00 0x01>;
+\t\t\t\tmboxes = <{ipcc_ph} 0x18 0x00>;
+\t\t\t\tlabel = "wpss";
+\t\t\t\tqcom,remote-pid = <0x0d>;
+\t\t\t}};
+\t\t}};
+
+\t\twifi@17110040 {{
+\t\t\tcompatible = "qcom,wcn6750-wifi";
+\t\t\treg = <0x17110040 0x00>;
+\t\t\tiommus = <{smmu_ph} 0x1400 0x01>;
+\t\t\tinterrupts = <{irqs}>;
+\t\t\tqcom,rproc = <{wpss_ph}>;
+\t\t\tqcom,smem-states = <{ph_wlan_smp2p_out} 0x00>;
+\t\t\tqcom,smem-state-names = "wlan-smp2p-out";
+\t\t\tdma-coherent;
+\t\t\tstatus = "okay";
+\t\t\tphandle = <{ph_wifi}>;
+\t\t}};"""
+    dts = replace_node_block(dts, r'^\t\tremoteproc-wpss@9bb00000 \{$', wpss_wifi_new)
+    dts = dts.replace('"/soc/remoteproc-wpss@9bb00000"', '"/soc/remoteproc@8a00000"')
+    return dts
+
+
 def patch_reboot_reason(dts: str) -> str:
     nvmem_cell = get_direct_prop(dts, r'^\t\treboot_reason \{$', "nvmem-cells")
     rbm_new = f"""\t\treboot_reason {{
@@ -1021,6 +1111,7 @@ def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.P
         dts = patch_interconnects(dts)
         dts = patch_tlmm_and_display(dts)
         dts = patch_ufs(dts)
+        dts = patch_wpss_wlan(dts)
         dts = patch_reboot_reason(dts)
 
         patched_dts.write_text(dts)

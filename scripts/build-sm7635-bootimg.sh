@@ -34,6 +34,13 @@ DROPBEAR_TARBALL=${DROPBEAR_TARBALL:-$WORK/dropbear-2026.94.tar.bz2}
 DROPBEAR_URL="https://matt.ucc.asn.au/dropbear/releases/dropbear-2026.94.tar.bz2"
 DROPBEAR_SHA256="e098034a843699200c8c977a991fff73159735bf795d5f72ef672c41a6b1ae81"
 
+PD_MAPPER_BIN=${PD_MAPPER_BIN:-/mnt/sd512/relocated/home_gregor_sm7635-build/out/pd-mapper}
+PD_MAPPER_SHA256="40acf0b06856205cb6cb9d53084afe5f6619fd1330c13242be1464b1dede3f43"
+TQFTPSERV_BIN=${TQFTPSERV_BIN:-/mnt/sd512/relocated/home_gregor_sm7635-build/out/tqftpserv}
+TQFTPSERV_SHA256="4eacb4ae30fe9c1ee3078bf140bd391c0179c2e8599461c67636d26006313965"
+WLAN_BUNDLE_TAR=${WLAN_BUNDLE_TAR:-/mnt/sd512/relocated/home_gregor_sm7635-build/wlan-tools/wlan-bundle-arm64.tar.gz}
+WLAN_BUNDLE_SHA256="4acd05936bc7a785610da54b0f026263acfb4f04fce88e4ef5c3c60c385ad93d"
+
 PUBKEY=${PUBKEY:-}
 if [ -z "$PUBKEY" ]; then
 	if [ -f "$HOME/.ssh/id_ed25519.pub" ]; then
@@ -172,7 +179,7 @@ KERNEL_IMAGE_GZ="$OUT_DIR/arch/arm64/boot/Image.gz"
 
 if [ "$SKIP_KERNEL" -eq 0 ]; then
 	mkdir -p "$OUT_DIR"
-	if [ ! -f "$OUT_DIR/.config" ]; then
+	if [ ! -f "$OUT_DIR/.config" ] || [ "$ROOT/arch/arm64/configs/omnipha_sm7635_defconfig" -nt "$OUT_DIR/.config" ]; then
 		make -C "$ROOT" O="$OUT_DIR" ARCH=arm64 LLVM=1 omnipha_sm7635_defconfig
 	fi
 	make -C "$ROOT" -j "$JOBS" O="$OUT_DIR" ARCH=arm64 LLVM=1 \
@@ -199,6 +206,10 @@ for opt in CONFIG_USB_GADGET CONFIG_CONFIGFS_FS CONFIG_USB_CONFIGFS \
 	CONFIG_FONT_TER16x32 CONFIG_PSTORE CONFIG_PSTORE_RAM \
 	CONFIG_PSTORE_CONSOLE CONFIG_NVMEM_REBOOT_MODE \
 	CONFIG_NVMEM_SPMI_SDAM CONFIG_GUNYAH_WATCHDOG CONFIG_DEVTMPFS CONFIG_DEVTMPFS_MOUNT \
+	CONFIG_SCSI_UFS_QCOM CONFIG_PHY_QCOM_QMP_UFS CONFIG_SM_TCSRCC_8650 \
+	CONFIG_MAILBOX CONFIG_QCOM_IPCC CONFIG_QCOM_AOSS_QMP CONFIG_QCOM_SMP2P \
+	CONFIG_RPMSG_QCOM_GLINK_SMEM CONFIG_QRTR CONFIG_QRTR_SMD \
+	CONFIG_CFG80211 CONFIG_MAC80211 \
 	CONFIG_RD_LZ4; do
 	grep -qx "${opt}=y" "$OUT_DIR/.config" || die "kernel .config missing ${opt}=y"
 done
@@ -281,16 +292,17 @@ file "$STAGE/restart2" | grep -q 'statically linked' || die "restart2 is not sta
 INITRAMFS_SRC="$ROOT/Documentation/nothing-asteroids-pro/initramfs-init"
 GADGET_SRC="$ROOT/Documentation/nothing-asteroids-pro/gadget-setup.sh"
 REBOOT_FB_SRC="$ROOT/Documentation/nothing-asteroids-pro/reboot-fastboot"
-for f in "$INITRAMFS_SRC" "$GADGET_SRC" "$REBOOT_FB_SRC"; do
+UDHCPC_SRC="$ROOT/Documentation/nothing-asteroids-pro/udhcpc-script"
+for f in "$INITRAMFS_SRC" "$GADGET_SRC" "$REBOOT_FB_SRC" "$UDHCPC_SRC"; do
 	[ -f "$f" ] || die "missing source file: $f"
 done
 
 IROOT="$STAGE/initramfs_root"
-mkdir -p "$STAGE/pkg" "$IROOT/bin" "$IROOT/sbin" "$IROOT/dev/pts" \
+mkdir -p "$STAGE/pkg" "$IROOT/bin" "$IROOT/sbin" "$IROOT/lib" "$IROOT/dev/pts" \
 	"$IROOT/proc" "$IROOT/sys/kernel/config" "$IROOT/sys/fs/pstore" \
 	"$IROOT/run" "$IROOT/etc" "$IROOT/root/.ssh" "$IROOT/tmp" \
 	"$IROOT/var/run" "$IROOT/usr/share/doc/dropbear"
-chmod 0755 "$IROOT" "$IROOT/bin" "$IROOT/sbin" "$IROOT/dev" "$IROOT/dev/pts" \
+chmod 0755 "$IROOT" "$IROOT/bin" "$IROOT/sbin" "$IROOT/lib" "$IROOT/dev" "$IROOT/dev/pts" \
 	"$IROOT/proc" "$IROOT/sys" "$IROOT/sys/kernel" "$IROOT/sys/kernel/config" \
 	"$IROOT/sys/fs" "$IROOT/sys/fs/pstore" "$IROOT/run" "$IROOT/etc" \
 	"$IROOT/var" "$IROOT/var/run" "$IROOT/usr" "$IROOT/usr/share" \
@@ -308,22 +320,40 @@ install -m 0755 "$BB" "$IROOT/bin/busybox"
 for applet in sh ash ip ifconfig ping sleep mount umount mkdir mknod ln cp mv rm \
 	ls cat echo printf grep awk sed tr wc head tail uname hostname dmesg ps \
 	kill reboot poweroff sync touch chmod chown setsid cttyhack seq id env \
-	insmod rmmod lsmod modprobe \
+	insmod rmmod lsmod modprobe udhcpc basename dirname cut sort mktemp timeout \
 	pwd find stat sha256sum dd df free uptime date clear reset stty getty login; do
 	ln -sf busybox "$IROOT/bin/$applet"
 done
 ln -sf ../bin/busybox "$IROOT/sbin/init"
 
+STAGE_MODS=""
 if grep -qx "CONFIG_DRM_MSM=m" "$OUT_DIR/.config"; then
+	STAGE_MODS="$STAGE_MODS \
+		$OUT_DIR/drivers/gpu/drm/drm_exec.ko \
+		$OUT_DIR/drivers/gpu/drm/drm_gpuvm.ko \
+		$OUT_DIR/drivers/gpu/drm/scheduler/gpu-sched.ko \
+		$OUT_DIR/drivers/soc/qcom/mdt_loader.ko \
+		$OUT_DIR/drivers/soc/qcom/ubwc_config.ko \
+		$OUT_DIR/drivers/gpu/drm/display/drm_dp_aux_bus.ko \
+		$OUT_DIR/drivers/gpu/drm/msm/msm.ko"
+fi
+if grep -qx "CONFIG_QCOM_Q6V5_PAS=m" "$OUT_DIR/.config"; then
+	STAGE_MODS="$STAGE_MODS \
+		$OUT_DIR/drivers/soc/qcom/qmi_helpers.ko \
+		$OUT_DIR/drivers/remoteproc/qcom_pil_info.ko \
+		$OUT_DIR/drivers/remoteproc/qcom_common.ko \
+		$OUT_DIR/drivers/remoteproc/qcom_sysmon.ko \
+		$OUT_DIR/drivers/remoteproc/qcom_q6v5.ko \
+		$OUT_DIR/drivers/remoteproc/qcom_q6v5_pas.ko"
+fi
+if grep -qx "CONFIG_ATH11K_AHB=m" "$OUT_DIR/.config"; then
+	STAGE_MODS="$STAGE_MODS \
+		$OUT_DIR/drivers/net/wireless/ath/ath11k/ath11k.ko \
+		$OUT_DIR/drivers/net/wireless/ath/ath11k/ath11k_ahb.ko"
+fi
+if [ -n "$STAGE_MODS" ]; then
 	mkdir -p "$IROOT/lib/modules"
-	for ko in \
-		"$OUT_DIR/drivers/gpu/drm/drm_exec.ko" \
-		"$OUT_DIR/drivers/gpu/drm/drm_gpuvm.ko" \
-		"$OUT_DIR/drivers/gpu/drm/scheduler/gpu-sched.ko" \
-		"$OUT_DIR/drivers/soc/qcom/mdt_loader.ko" \
-		"$OUT_DIR/drivers/soc/qcom/ubwc_config.ko" \
-		"$OUT_DIR/drivers/gpu/drm/display/drm_dp_aux_bus.ko" \
-		"$OUT_DIR/drivers/gpu/drm/msm/msm.ko"; do
+	for ko in $STAGE_MODS; do
 		[ -f "$ko" ] || die "missing built module: $ko"
 		install -m 0644 "$ko" "$IROOT/lib/modules/$(basename "$ko")"
 		if command -v llvm-strip >/dev/null 2>&1; then
@@ -332,12 +362,28 @@ if grep -qx "CONFIG_DRM_MSM=m" "$OUT_DIR/.config"; then
 	done
 fi
 
+if [ -f "$PD_MAPPER_BIN" ]; then
+	printf '%s  %s\n' "$PD_MAPPER_SHA256" "$PD_MAPPER_BIN" | sha256sum -c -
+	install -m 0755 "$PD_MAPPER_BIN" "$IROOT/sbin/pd-mapper"
+fi
+if [ -f "$TQFTPSERV_BIN" ]; then
+	printf '%s  %s\n' "$TQFTPSERV_SHA256" "$TQFTPSERV_BIN" | sha256sum -c -
+	install -m 0755 "$TQFTPSERV_BIN" "$IROOT/sbin/tqftpserv"
+fi
+if [ -f "$WLAN_BUNDLE_TAR" ]; then
+	printf '%s  %s\n' "$WLAN_BUNDLE_SHA256" "$WLAN_BUNDLE_TAR" | sha256sum -c -
+	tar -xzf "$WLAN_BUNDLE_TAR" -C "$IROOT" --no-same-owner --exclude='*/.*' ./bin ./lib 2>/dev/null || \
+		tar -xzf "$WLAN_BUNDLE_TAR" -C "$IROOT" --no-same-owner ./bin ./lib
+	chmod 0755 "$IROOT/bin" "$IROOT/lib" "$IROOT/sbin"
+fi
+
 install -m 0755 "$DROPBEAR_CACHED" "$IROOT/bin/dropbear"
 install -m 0644 "$DROPBEAR_LICENSE_CACHED" "$IROOT/usr/share/doc/dropbear/LICENSE"
 install -m 0755 "$STAGE/restart2" "$IROOT/bin/restart2"
 install -m 0755 "$INITRAMFS_SRC" "$IROOT/init"
 install -m 0755 "$GADGET_SRC" "$IROOT/sbin/gadget-setup.sh"
 install -m 0755 "$REBOOT_FB_SRC" "$IROOT/sbin/reboot-bootloader"
+install -m 0755 "$UDHCPC_SRC" "$IROOT/sbin/udhcpc-script"
 
 install -m 0600 "$PUBKEY" "$IROOT/root/.ssh/authorized_keys"
 
