@@ -1851,6 +1851,14 @@ config REGULATOR_VEXPRESS
 	  This driver provides support for voltage regulators available
 	  on the ARM Ltd's Versatile Express platform.
 
+config REGULATOR_WL28681
+	tristate "Willsemi WL28681 camera LDO PMIC"
+	depends on I2C
+	select REGMAP_I2C
+	help
+	  This driver supports the Willsemi WL28681 7-channel camera LDO PMIC
+	  controlled over I2C, including dual-PMIC secondary address remap.
+
 config REGULATOR_VQMMC_IPQ4019
 	tristate "IPQ4019 VQMMC SD LDO regulator support"
 	depends on ARCH_QCOM

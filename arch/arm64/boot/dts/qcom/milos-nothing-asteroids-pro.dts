@@ -193,6 +193,20 @@
 		function = "gpio";
 		bias-pull-down;
 	};
+
+	qup_i2c7_default: qup-i2c7-default-state {
+		pins = "gpio32", "gpio33";
+		function = "qup1_se0";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	cam_mclk3_default: cam-mclk3-default-state {
+		pins = "gpio86";
+		function = "cam_mclk";
+		drive-strength = <2>;
+		bias-disable;
+	};
 };
 
 &mdss {
@@ -438,5 +452,286 @@
 		vddrfa2p2-supply = <&pm3001a_s1j>;
 
 		max-speed = <3200000>;
+	};
+};
+
+&i2c7 {
+	pinctrl-0 = <&qup_i2c7_default>;
+	pinctrl-names = "default";
+	status = "okay";
+
+	wl28681@35 {
+		compatible = "willsemi,wl28681";
+		reg = <0x35>;
+		reset-gpios = <&pmr735b_gpios 3 GPIO_ACTIVE_LOW>;
+		vin12-supply = <&vreg_s2b>;
+		vin34-supply = <&vreg_bob>;
+		vin5-supply = <&vreg_bob>;
+		vin6-supply = <&vreg_bob>;
+		vin7-supply = <&vreg_bob>;
+
+		regulators {
+			WL_LDO1: WL_LDO1 {
+				regulator-name = "WL_LDO1";
+				regulator-min-microvolt = <1000000>;
+				regulator-max-microvolt = <2048000>;
+			};
+
+			WL_LDO2: WL_LDO2 {
+				regulator-name = "WL_LDO2";
+				regulator-min-microvolt = <1000000>;
+				regulator-max-microvolt = <2048000>;
+			};
+
+			WL_LDO3: WL_LDO3 {
+				regulator-name = "WL_LDO3";
+				regulator-min-microvolt = <1500000>;
+				regulator-max-microvolt = <2804000>;
+			};
+
+			WL_LDO4: WL_LDO4 {
+				regulator-name = "WL_LDO4";
+				regulator-min-microvolt = <1804000>;
+				regulator-max-microvolt = <1804000>;
+			};
+
+			WL_LDO5: WL_LDO5 {
+				regulator-name = "WL_LDO5";
+				regulator-min-microvolt = <1500000>;
+				regulator-max-microvolt = <2804000>;
+			};
+
+			WL_LDO6: WL_LDO6 {
+				regulator-name = "WL_LDO6";
+				regulator-min-microvolt = <1500000>;
+				regulator-max-microvolt = <2804000>;
+			};
+
+			WL_LDO7: WL_LDO7 {
+				regulator-name = "WL_LDO7";
+				regulator-min-microvolt = <1500000>;
+				regulator-max-microvolt = <3100000>;
+			};
+		};
+	};
+
+	wl28681@61 {
+		compatible = "willsemi,wl28681";
+		reg = <0x61>;
+		reset-gpios = <&pmr735b_gpios 4 GPIO_ACTIVE_LOW>;
+		vin12-supply = <&vreg_s2b>;
+		vin34-supply = <&vreg_bob>;
+		vin5-supply = <&vreg_bob>;
+		vin6-supply = <&vreg_bob>;
+		vin7-supply = <&vreg_bob>;
+
+		regulators {
+			WL_LDO1_j: WL_LDO1_j {
+				regulator-name = "WL_LDO1_j";
+				regulator-min-microvolt = <1000000>;
+				regulator-max-microvolt = <2048000>;
+			};
+
+			WL_LDO2_j: WL_LDO2_j {
+				regulator-name = "WL_LDO2_j";
+				regulator-min-microvolt = <1200000>;
+				regulator-max-microvolt = <1200000>;
+			};
+
+			WL_LDO3_j: WL_LDO3_j {
+				regulator-name = "WL_LDO3_j";
+				regulator-min-microvolt = <1500000>;
+				regulator-max-microvolt = <2804000>;
+			};
+
+			WL_LDO4_j: WL_LDO4_j {
+				regulator-name = "WL_LDO4_j";
+				regulator-min-microvolt = <2700000>;
+				regulator-max-microvolt = <2700000>;
+			};
+
+			WL_LDO5_j: WL_LDO5_j {
+				regulator-name = "WL_LDO5_j";
+				regulator-min-microvolt = <1500000>;
+				regulator-max-microvolt = <2804000>;
+			};
+
+			WL_LDO6_j: WL_LDO6_j {
+				regulator-name = "WL_LDO6_j";
+				regulator-min-microvolt = <1500000>;
+				regulator-max-microvolt = <2804000>;
+			};
+
+			WL_LDO7_j: WL_LDO7_j {
+				regulator-name = "WL_LDO7_j";
+				regulator-min-microvolt = <1500000>;
+				regulator-max-microvolt = <3100000>;
+			};
+		};
+	};
+};
+
+&cci1 {
+	pinctrl-0 = <&cci1_1_default>;
+	pinctrl-1 = <&cci1_1_sleep>;
+	pinctrl-names = "default", "sleep";
+	status = "okay";
+};
+
+&cci1_i2c1 {
+	imx355: camera@1a {
+		compatible = "sony,imx355";
+		reg = <0x1a>;
+
+		clocks = <&camcc CAM_CC_MCLK3_CLK>;
+		assigned-clocks = <&camcc CAM_CC_MCLK3_CLK>;
+		assigned-clock-rates = <19200000>;
+
+		pinctrl-0 = <&cam_mclk3_default>;
+		pinctrl-names = "default";
+
+		reset-gpios = <&tlmm 43 GPIO_ACTIVE_LOW>;
+
+		avdd-supply = <&WL_LDO4_j>;
+		dvdd-supply = <&WL_LDO2_j>;
+		dovdd-supply = <&WL_LDO4>;
+
+		port {
+			imx355_ep: endpoint {
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <360000000>;
+				remote-endpoint = <&csiphy3_ep>;
+			};
+		};
+	};
+};
+
+&soc {
+	camss: isp@ac62000 {
+		compatible = "qcom,milos-camss";
+		reg = <0x0 0x0ac62000 0x0 0x1000>,
+		      <0x0 0x0ac71000 0x0 0x1000>,
+		      <0x0 0x0ac80000 0x0 0x1000>,
+		      <0x0 0x0ace4000 0x0 0x2000>,
+		      <0x0 0x0ace6000 0x0 0x2000>,
+		      <0x0 0x0ace8000 0x0 0x2000>,
+		      <0x0 0x0acea000 0x0 0x2000>,
+		      <0x0 0x0ac63800 0x0 0xb800>,
+		      <0x0 0x0ac72800 0x0 0xb800>,
+		      <0x0 0x0ac81800 0x0 0xb800>;
+		reg-names = "csid0",
+			    "csid1",
+			    "csid2",
+			    "csiphy0",
+			    "csiphy1",
+			    "csiphy2",
+			    "csiphy3",
+			    "vfe0",
+			    "vfe1",
+			    "vfe2";
+
+		clocks = <&camcc CAM_CC_SOC_AHB_CLK>,
+			 <&camcc CAM_CC_CPAS_AHB_CLK>,
+			 <&camcc CAM_CC_CORE_AHB_CLK>,
+			 <&camcc CAM_CC_CAMNOC_AXI_HF_CLK>,
+			 <&camcc CAM_CC_CAMNOC_RT_AXI_CLK>,
+			 <&camcc CAM_CC_CAMNOC_NRT_AXI_CLK>,
+			 <&camcc CAM_CC_CSIPHY0_CLK>,
+			 <&camcc CAM_CC_CSI0PHYTIMER_CLK>,
+			 <&camcc CAM_CC_CSIPHY1_CLK>,
+			 <&camcc CAM_CC_CSI1PHYTIMER_CLK>,
+			 <&camcc CAM_CC_CSIPHY2_CLK>,
+			 <&camcc CAM_CC_CSI2PHYTIMER_CLK>,
+			 <&camcc CAM_CC_CSIPHY3_CLK>,
+			 <&camcc CAM_CC_CSI3PHYTIMER_CLK>,
+			 <&camcc CAM_CC_TFE_0_CSID_CLK>,
+			 <&camcc CAM_CC_TFE_1_CSID_CLK>,
+			 <&camcc CAM_CC_TFE_2_CSID_CLK>,
+			 <&camcc CAM_CC_TFE_0_CLK>,
+			 <&camcc CAM_CC_TFE_0_AHB_CLK>,
+			 <&camcc CAM_CC_TFE_0_CPHY_RX_CLK>,
+			 <&camcc CAM_CC_TFE_1_CLK>,
+			 <&camcc CAM_CC_TFE_1_AHB_CLK>,
+			 <&camcc CAM_CC_TFE_1_CPHY_RX_CLK>,
+			 <&camcc CAM_CC_TFE_2_CLK>,
+			 <&camcc CAM_CC_TFE_2_AHB_CLK>,
+			 <&camcc CAM_CC_TFE_2_CPHY_RX_CLK>;
+		clock-names = "soc_ahb",
+			      "cpas_ahb",
+			      "core_ahb",
+			      "camnoc_axi_hf",
+			      "camnoc_rt_axi",
+			      "camnoc_nrt_axi",
+			      "csiphy0",
+			      "csiphy0_timer",
+			      "csiphy1",
+			      "csiphy1_timer",
+			      "csiphy2",
+			      "csiphy2_timer",
+			      "csiphy3",
+			      "csiphy3_timer",
+			      "csi0",
+			      "csi1",
+			      "csi2",
+			      "vfe0",
+			      "vfe0_ahb",
+			      "vfe0_cphy_rx",
+			      "vfe1",
+			      "vfe1_ahb",
+			      "vfe1_cphy_rx",
+			      "vfe2",
+			      "vfe2_ahb",
+			      "vfe2_cphy_rx";
+
+		interrupts = <GIC_SPI 464 IRQ_TYPE_EDGE_RISING 0>,
+			     <GIC_SPI 466 IRQ_TYPE_EDGE_RISING 0>,
+			     <GIC_SPI 203 IRQ_TYPE_EDGE_RISING 0>,
+			     <GIC_SPI 477 IRQ_TYPE_EDGE_RISING 0>,
+			     <GIC_SPI 478 IRQ_TYPE_EDGE_RISING 0>,
+			     <GIC_SPI 479 IRQ_TYPE_EDGE_RISING 0>,
+			     <GIC_SPI 448 IRQ_TYPE_EDGE_RISING 0>,
+			     <GIC_SPI 602 IRQ_TYPE_EDGE_RISING 0>,
+			     <GIC_SPI 604 IRQ_TYPE_EDGE_RISING 0>,
+			     <GIC_SPI 688 IRQ_TYPE_EDGE_RISING 0>;
+		interrupt-names = "csid0",
+				  "csid1",
+				  "csid2",
+				  "csiphy0",
+				  "csiphy1",
+				  "csiphy2",
+				  "csiphy3",
+				  "vfe0",
+				  "vfe1",
+				  "vfe2";
+
+		interconnects = <&gem_noc MASTER_APPSS_PROC QCOM_ICC_TAG_ALWAYS
+				 &cnoc_cfg SLAVE_CAMERA_CFG QCOM_ICC_TAG_ALWAYS>,
+				<&mmss_noc MASTER_CAMNOC_HF QCOM_ICC_TAG_ALWAYS
+				 &mc_virt SLAVE_EBI1 QCOM_ICC_TAG_ALWAYS>;
+		interconnect-names = "ahb",
+				     "hf_mnoc";
+
+		iommus = <&apps_smmu 0x880 0x20>;
+		dma-coherent;
+
+		power-domains = <&camcc CAM_CC_CAMSS_TOP_GDSC>;
+
+		vdd-csiphy-0p9-supply = <&vreg_l2b>;
+		vdd-csiphy-1p2-supply = <&vreg_l4b>;
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@3 {
+				reg = <3>;
+
+				csiphy3_ep: endpoint {
+					clock-lanes = <7>;
+					data-lanes = <0 1 2 3>;
+					remote-endpoint = <&imx355_ep>;
+				};
+			};
+		};
 	};
 };

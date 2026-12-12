@@ -1140,6 +1140,7 @@ static bool csiphy_is_gen2(u32 version)
 	case CAMSS_8550:
 	case CAMSS_8650:
 	case CAMSS_8775P:
+	case CAMSS_MILOS:
 	case CAMSS_X1E80100:
 		ret = true;
 		break;
@@ -1250,6 +1251,7 @@ static int csiphy_init(struct csiphy_device *csiphy)
 		regs->offset = 0x1000;
 		break;
 	case CAMSS_8650:
+	case CAMSS_MILOS:
 		regs->lane_regs = &lane_regs_sm8650[0];
 		regs->lane_array_size = ARRAY_SIZE(lane_regs_sm8650);
 		regs->offset = 0x1000;

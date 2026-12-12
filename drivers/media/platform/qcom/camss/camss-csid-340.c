@@ -33,6 +33,7 @@
 #define		CSI2_RX_CFG0_NUM_ACTIVE_LANES_MASK	GENMASK(1, 0)
 #define		CSI2_RX_CFG0_DLX_INPUT_SEL_MASK		GENMASK(17, 4)
 #define		CSI2_RX_CFG0_PHY_NUM_SEL_MASK		GENMASK(21, 20)
+#define		CSI2_RX_CFG0_PHY_NUM_SEL_MASK_MILOS	GENMASK(22, 20)
 #define		CSI2_RX_CFG0_PHY_NUM_SEL_BASE_IDX	1
 #define		CSI2_RX_CFG0_PHY_TYPE_SEL		BIT(24)
 
@@ -71,12 +72,15 @@ static enum csid_iface csid_port_iface_map[MSM_CSID_MAX_SRC_STREAMS] = {
 
 static void __csid_configure_rx(struct csid_device *csid, struct csid_phy_config *phy)
 {
+	u32 phy_sel = phy->csiphy_id + CSI2_RX_CFG0_PHY_NUM_SEL_BASE_IDX;
 	u32 val;
 
 	val = FIELD_PREP(CSI2_RX_CFG0_NUM_ACTIVE_LANES_MASK, phy->lane_cnt - 1);
 	val |= FIELD_PREP(CSI2_RX_CFG0_DLX_INPUT_SEL_MASK, phy->lane_assign);
-	val |= FIELD_PREP(CSI2_RX_CFG0_PHY_NUM_SEL_MASK,
-			  phy->csiphy_id + CSI2_RX_CFG0_PHY_NUM_SEL_BASE_IDX);
+	if (csid->camss->res->version == CAMSS_MILOS)
+		val |= FIELD_PREP(CSI2_RX_CFG0_PHY_NUM_SEL_MASK_MILOS, phy_sel);
+	else
+		val |= FIELD_PREP(CSI2_RX_CFG0_PHY_NUM_SEL_MASK, phy_sel);
 	writel_relaxed(val, csid->base + CSID_CSI2_RX_CFG0);
 
 	val = CSI2_RX_CFG1_PACKET_ECC_CORRECTION_EN;

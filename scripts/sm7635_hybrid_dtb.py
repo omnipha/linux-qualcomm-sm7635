@@ -1742,6 +1742,392 @@ def patch_bluetooth(dts: str) -> str:
     return dts
 
 
+def patch_camera(dts: str) -> str:
+    rpmhcc_ph = get_phandle(dts, r'^\t\t\tclock-controller \{$')
+    gcc_ph = get_phandle(dts, r'^\t\tclock-controller@100000 \{$')
+    camcc_ph = get_phandle(dts, r'^\t\tclock-controller@adb0000 \{$')
+    cci1_ph = get_phandle(dts, r'^\t\tqcom,cci1@ac16000 \{$')
+    tlmm_ph = get_phandle(dts, r'^\t\tpinctrl@f100000 \{$')
+    pmr735b_s, pmr735b_e = find_node_block(dts, r'^\t\t\tqcom,pmr735b@5 \{$')
+    pmr735b_gpio_ph = get_phandle(dts[pmr735b_s:pmr735b_e], r'^\t\t\t\tpinctrl@8800 \{$')
+    gpi1_ph = get_phandle(dts, r'^\t\tdma-controller@800000 \{$')
+    smmu_ph = get_phandle(dts, r'^\t\tapps-smmu@15000000 \{$')
+    clk_virt_ph = get_phandle(dts, r'^\t\tinterconnect@0 \{$')
+    gem_noc_ph = get_phandle(dts, r'^\t\tinterconnect@24100000 \{$')
+    cnoc_cfg_ph = get_phandle(dts, r'^\t\tinterconnect@1600000 \{$')
+    aggre1_noc_ph = get_phandle(dts, r'^\t\tinterconnect@16E0000 \{$')
+    mmss_noc_ph = get_phandle(dts, r'^\t\tinterconnect@1400000 \{$')
+    mc_virt_ph = get_phandle(dts, r'^\t\tinterconnect@1 \{$')
+
+    s2b_ph = get_reg_phandle(dts, "vreg_s2b")
+    bob_ph = get_reg_phandle(dts, "vreg_bob")
+    l2b_ph = get_reg_phandle(dts, "vreg_l2b")
+    l4b_ph = get_reg_phandle(dts, "vreg_l4b")
+
+    gcc_clocks = get_direct_prop(dts, r'^\t\tclock-controller@100000 \{$', "clocks").split()
+    sleep_clk = gcc_clocks[2]
+
+    (
+        ph_i2c7_pins,
+        ph_cci1_1_act,
+        ph_cci1_1_slp,
+        ph_mclk3_pins,
+        ph_wl_ldo4,
+        ph_wl_ldo2_j,
+        ph_wl_ldo4_j,
+        ph_imx355_ep,
+        ph_csiphy3_ep,
+    ) = next_phandles(dts, 9)
+
+    cam_pins = f"""\t\t\tqup-i2c7-default-state {{
+\t\t\t\tphandle = <{ph_i2c7_pins}>;
+
+\t\t\t\tmux {{
+\t\t\t\t\tpins = "gpio32", "gpio33";
+\t\t\t\t\tfunction = "qup1_se0";
+\t\t\t\t}};
+
+\t\t\t\tconfig {{
+\t\t\t\t\tpins = "gpio32", "gpio33";
+\t\t\t\t\tdrive-strength = <0x02>;
+\t\t\t\t\tbias-pull-up;
+\t\t\t\t}};
+\t\t\t}};
+
+\t\t\tcci1-1-default-state {{
+\t\t\t\tphandle = <{ph_cci1_1_act}>;
+
+\t\t\t\tsda-pins {{
+\t\t\t\t\tpins = "gpio94";
+\t\t\t\t\tfunction = "cci_i2c_sda";
+\t\t\t\t\tdrive-strength = <0x02>;
+\t\t\t\t\tbias-pull-up = <0x898>;
+\t\t\t\t}};
+
+\t\t\t\tscl-pins {{
+\t\t\t\t\tpins = "gpio95";
+\t\t\t\t\tfunction = "cci_i2c_scl";
+\t\t\t\t\tdrive-strength = <0x02>;
+\t\t\t\t\tbias-pull-up = <0x898>;
+\t\t\t\t}};
+\t\t\t}};
+
+\t\t\tcci1-1-sleep-state {{
+\t\t\t\tphandle = <{ph_cci1_1_slp}>;
+
+\t\t\t\tsda-pins {{
+\t\t\t\t\tpins = "gpio94";
+\t\t\t\t\tfunction = "cci_i2c_sda";
+\t\t\t\t\tdrive-strength = <0x02>;
+\t\t\t\t\tbias-pull-down;
+\t\t\t\t}};
+
+\t\t\t\tscl-pins {{
+\t\t\t\t\tpins = "gpio95";
+\t\t\t\t\tfunction = "cci_i2c_scl";
+\t\t\t\t\tdrive-strength = <0x02>;
+\t\t\t\t\tbias-pull-down;
+\t\t\t\t}};
+\t\t\t}};
+
+\t\t\tcam-mclk3-default-state {{
+\t\t\t\tphandle = <{ph_mclk3_pins}>;
+
+\t\t\t\tmux {{
+\t\t\t\t\tpins = "gpio86";
+\t\t\t\t\tfunction = "cam_mclk";
+\t\t\t\t}};
+
+\t\t\t\tconfig {{
+\t\t\t\t\tpins = "gpio86";
+\t\t\t\t\tdrive-strength = <0x02>;
+\t\t\t\t\tbias-disable;
+\t\t\t\t}};
+\t\t\t}};
+"""
+    dts, n = re.subn(r'(\t\tpinctrl@f100000 \{[\s\S]*?)(\t\t\tqup-uart11-cts-rts-state \{)', r'\1' + cam_pins + r'\2', dts, count=1)
+    if n != 1:
+        raise SystemExit("failed to add camera pinctrls inside pinctrl@f100000")
+
+    dts = replace_node_block(dts, r'^\t\tqcom,gdsc@add5004 \{$', "")
+    dts = replace_node_block(dts, r'^\t\tqcom,cci0@ac15000 \{$', "")
+
+    camcc_new = f"""\t\tclock-controller@adb0000 {{
+\t\t\tcompatible = "qcom,milos-camcc";
+\t\t\treg = <0x0adb0000 0x00040000>;
+\t\t\tclocks = <{rpmhcc_ph} 0x00 {sleep_clk} {gcc_ph} 0x0c>;
+\t\t\tinterconnects = <{mmss_noc_ph} 0x00 0x07 {mmss_noc_ph} 0x07 0x07>;
+\t\t\t#clock-cells = <0x01>;
+\t\t\t#reset-cells = <0x01>;
+\t\t\t#power-domain-cells = <0x01>;
+\t\t\tstatus = "okay";
+\t\t\tphandle = <{camcc_ph}>;
+\t\t}};"""
+    dts = replace_node_block(dts, r'^\t\tclock-controller@adb0000 \{$', camcc_new)
+
+    i2c7_node = f"""\t\t\ti2c@880000 {{
+\t\t\t\tcompatible = "qcom,geni-i2c";
+\t\t\t\treg = <0x00880000 0x00004000>;
+\t\t\t\tinterrupts = <0x00 0x175 0x04>;
+\t\t\t\tclocks = <{gcc_ph} 0x62>;
+\t\t\t\tclock-names = "se";
+\t\t\t\tinterconnects = <{clk_virt_ph} 0x01 0x07 {clk_virt_ph} 0x03 0x07 {gem_noc_ph} 0x02 0x03 {cnoc_cfg_ph} 0x12 0x03 {aggre1_noc_ph} 0x00 0x07 {mc_virt_ph} 0x01 0x07>;
+\t\t\t\tinterconnect-names = "qup-core", "qup-config", "qup-memory";
+\t\t\t\tdmas = <{gpi1_ph} 0x00 0x00 0x03 {gpi1_ph} 0x01 0x00 0x03>;
+\t\t\t\tdma-names = "tx", "rx";
+\t\t\t\tpinctrl-0 = <{ph_i2c7_pins}>;
+\t\t\t\tpinctrl-names = "default";
+\t\t\t\t#address-cells = <0x01>;
+\t\t\t\t#size-cells = <0x00>;
+\t\t\t\tstatus = "okay";
+
+\t\t\t\twl28681@35 {{
+\t\t\t\t\tcompatible = "willsemi,wl28681";
+\t\t\t\t\treg = <0x35>;
+\t\t\t\t\treset-gpios = <{pmr735b_gpio_ph} 0x03 0x01>;
+\t\t\t\t\tvin12-supply = <{s2b_ph}>;
+\t\t\t\t\tvin34-supply = <{bob_ph}>;
+\t\t\t\t\tvin5-supply = <{bob_ph}>;
+\t\t\t\t\tvin6-supply = <{bob_ph}>;
+\t\t\t\t\tvin7-supply = <{bob_ph}>;
+
+\t\t\t\t\tregulators {{
+
+\t\t\t\t\t\tWL_LDO1 {{
+\t\t\t\t\t\t\tregulator-name = "WL_LDO1";
+\t\t\t\t\t\t\tregulator-min-microvolt = <0xf4240>;
+\t\t\t\t\t\t\tregulator-max-microvolt = <0x1f4000>;
+\t\t\t\t\t\t}};
+
+\t\t\t\t\t\tWL_LDO2 {{
+\t\t\t\t\t\t\tregulator-name = "WL_LDO2";
+\t\t\t\t\t\t\tregulator-min-microvolt = <0xf4240>;
+\t\t\t\t\t\t\tregulator-max-microvolt = <0x1f4000>;
+\t\t\t\t\t\t}};
+
+\t\t\t\t\t\tWL_LDO3 {{
+\t\t\t\t\t\t\tregulator-name = "WL_LDO3";
+\t\t\t\t\t\t\tregulator-min-microvolt = <0x16e360>;
+\t\t\t\t\t\t\tregulator-max-microvolt = <0x2ac920>;
+\t\t\t\t\t\t}};
+
+\t\t\t\t\t\tWL_LDO4 {{
+\t\t\t\t\t\t\tregulator-name = "WL_LDO4";
+\t\t\t\t\t\t\tregulator-min-microvolt = <0x1b86e0>;
+\t\t\t\t\t\t\tregulator-max-microvolt = <0x1b86e0>;
+\t\t\t\t\t\t\tphandle = <{ph_wl_ldo4}>;
+\t\t\t\t\t\t}};
+
+\t\t\t\t\t\tWL_LDO5 {{
+\t\t\t\t\t\t\tregulator-name = "WL_LDO5";
+\t\t\t\t\t\t\tregulator-min-microvolt = <0x16e360>;
+\t\t\t\t\t\t\tregulator-max-microvolt = <0x2ac920>;
+\t\t\t\t\t\t}};
+
+\t\t\t\t\t\tWL_LDO6 {{
+\t\t\t\t\t\t\tregulator-name = "WL_LDO6";
+\t\t\t\t\t\t\tregulator-min-microvolt = <0x16e360>;
+\t\t\t\t\t\t\tregulator-max-microvolt = <0x2ac920>;
+\t\t\t\t\t\t}};
+
+\t\t\t\t\t\tWL_LDO7 {{
+\t\t\t\t\t\t\tregulator-name = "WL_LDO7";
+\t\t\t\t\t\t\tregulator-min-microvolt = <0x16e360>;
+\t\t\t\t\t\t\tregulator-max-microvolt = <0x2f4d60>;
+\t\t\t\t\t\t}};
+\t\t\t\t\t}};
+\t\t\t\t}};
+
+\t\t\t\twl28681@61 {{
+\t\t\t\t\tcompatible = "willsemi,wl28681";
+\t\t\t\t\treg = <0x61>;
+\t\t\t\t\treset-gpios = <{pmr735b_gpio_ph} 0x04 0x01>;
+\t\t\t\t\tvin12-supply = <{s2b_ph}>;
+\t\t\t\t\tvin34-supply = <{bob_ph}>;
+\t\t\t\t\tvin5-supply = <{bob_ph}>;
+\t\t\t\t\tvin6-supply = <{bob_ph}>;
+\t\t\t\t\tvin7-supply = <{bob_ph}>;
+
+\t\t\t\t\tregulators {{
+
+\t\t\t\t\t\tWL_LDO1_j {{
+\t\t\t\t\t\t\tregulator-name = "WL_LDO1_j";
+\t\t\t\t\t\t\tregulator-min-microvolt = <0xf4240>;
+\t\t\t\t\t\t\tregulator-max-microvolt = <0x1f4000>;
+\t\t\t\t\t\t}};
+
+\t\t\t\t\t\tWL_LDO2_j {{
+\t\t\t\t\t\t\tregulator-name = "WL_LDO2_j";
+\t\t\t\t\t\t\tregulator-min-microvolt = <0x124f80>;
+\t\t\t\t\t\t\tregulator-max-microvolt = <0x124f80>;
+\t\t\t\t\t\t\tphandle = <{ph_wl_ldo2_j}>;
+\t\t\t\t\t\t}};
+
+\t\t\t\t\t\tWL_LDO3_j {{
+\t\t\t\t\t\t\tregulator-name = "WL_LDO3_j";
+\t\t\t\t\t\t\tregulator-min-microvolt = <0x16e360>;
+\t\t\t\t\t\t\tregulator-max-microvolt = <0x2ac920>;
+\t\t\t\t\t\t}};
+
+\t\t\t\t\t\tWL_LDO4_j {{
+\t\t\t\t\t\t\tregulator-name = "WL_LDO4_j";
+\t\t\t\t\t\t\tregulator-min-microvolt = <0x2932e0>;
+\t\t\t\t\t\t\tregulator-max-microvolt = <0x2932e0>;
+\t\t\t\t\t\t\tphandle = <{ph_wl_ldo4_j}>;
+\t\t\t\t\t\t}};
+
+\t\t\t\t\t\tWL_LDO5_j {{
+\t\t\t\t\t\t\tregulator-name = "WL_LDO5_j";
+\t\t\t\t\t\t\tregulator-min-microvolt = <0x16e360>;
+\t\t\t\t\t\t\tregulator-max-microvolt = <0x2ac920>;
+\t\t\t\t\t\t}};
+
+\t\t\t\t\t\tWL_LDO6_j {{
+\t\t\t\t\t\t\tregulator-name = "WL_LDO6_j";
+\t\t\t\t\t\t\tregulator-min-microvolt = <0x16e360>;
+\t\t\t\t\t\t\tregulator-max-microvolt = <0x2ac920>;
+\t\t\t\t\t\t}};
+
+\t\t\t\t\t\tWL_LDO7_j {{
+\t\t\t\t\t\t\tregulator-name = "WL_LDO7_j";
+\t\t\t\t\t\t\tregulator-min-microvolt = <0x16e360>;
+\t\t\t\t\t\t\tregulator-max-microvolt = <0x2f4d60>;
+\t\t\t\t\t\t}};
+\t\t\t\t\t}};
+\t\t\t\t}};
+\t\t\t}};
+
+"""
+    dts, n = re.subn(r'(\t\tgeniqup@8c0000 \{[\s\S]*?)(\t\t\ti2c@898000 \{)', r'\1' + i2c7_node + r'\2', dts, count=1)
+    if n != 1:
+        raise SystemExit("failed to insert i2c@880000 inside geniqup@8c0000")
+
+    cci1_and_camss = f"""\t\tcci@ac16000 {{
+\t\t\tcompatible = "qcom,milos-cci", "qcom,msm8996-cci";
+\t\t\treg = <0x0ac16000 0x00001000>;
+\t\t\tinterrupts = <0x00 0x1ab 0x01>;
+\t\t\tpower-domains = <{camcc_ph} 0x00>;
+\t\t\tclocks = <{camcc_ph} 0x47 {camcc_ph} 0x1e {camcc_ph} 0x1b>;
+\t\t\tclock-names = "soc_ahb", "cpas_ahb", "cci";
+\t\t\tpinctrl-0 = <{ph_cci1_1_act}>;
+\t\t\tpinctrl-1 = <{ph_cci1_1_slp}>;
+\t\t\tpinctrl-names = "default", "sleep";
+\t\t\t#address-cells = <0x01>;
+\t\t\t#size-cells = <0x00>;
+\t\t\tstatus = "okay";
+\t\t\tphandle = <{cci1_ph}>;
+
+\t\t\ti2c-bus@1 {{
+\t\t\t\treg = <0x01>;
+\t\t\t\tclock-frequency = <0xf4240>;
+\t\t\t\t#address-cells = <0x01>;
+\t\t\t\t#size-cells = <0x00>;
+
+\t\t\t\tcamera@1a {{
+\t\t\t\t\tcompatible = "sony,imx355";
+\t\t\t\t\treg = <0x1a>;
+\t\t\t\t\tclocks = <{camcc_ph} 0x3c>;
+\t\t\t\t\tassigned-clocks = <{camcc_ph} 0x3c>;
+\t\t\t\t\tassigned-clock-rates = <0x0124f800>;
+\t\t\t\t\tpinctrl-0 = <{ph_mclk3_pins}>;
+\t\t\t\t\tpinctrl-names = "default";
+\t\t\t\t\treset-gpios = <{tlmm_ph} 0x2b 0x01>;
+\t\t\t\t\tavdd-supply = <{ph_wl_ldo4_j}>;
+\t\t\t\t\tdvdd-supply = <{ph_wl_ldo2_j}>;
+\t\t\t\t\tdovdd-supply = <{ph_wl_ldo4}>;
+
+\t\t\t\t\tport {{
+
+\t\t\t\t\t\tendpoint {{
+\t\t\t\t\t\t\tdata-lanes = <0x01 0x02 0x03 0x04>;
+\t\t\t\t\t\t\tlink-frequencies = /bits/ 64 <0x15752a00>;
+\t\t\t\t\t\t\tremote-endpoint = <{ph_csiphy3_ep}>;
+\t\t\t\t\t\t\tphandle = <{ph_imx355_ep}>;
+\t\t\t\t\t\t}};
+\t\t\t\t\t}};
+\t\t\t\t}};
+\t\t\t}};
+\t\t}};
+
+\t\tisp@ac62000 {{
+\t\t\tcompatible = "qcom,milos-camss";
+\t\t\treg = <0x0ac62000 0x00001000>,
+\t\t\t      <0x0ac71000 0x00001000>,
+\t\t\t      <0x0ac80000 0x00001000>,
+\t\t\t      <0x0ace4000 0x00002000>,
+\t\t\t      <0x0ace6000 0x00002000>,
+\t\t\t      <0x0ace8000 0x00002000>,
+\t\t\t      <0x0acea000 0x00002000>,
+\t\t\t      <0x0ac63800 0x0000b800>,
+\t\t\t      <0x0ac72800 0x0000b800>,
+\t\t\t      <0x0ac81800 0x0000b800>;
+\t\t\treg-names = "csid0", "csid1", "csid2",
+\t\t\t\t    "csiphy0", "csiphy1", "csiphy2", "csiphy3",
+\t\t\t\t    "vfe0", "vfe1", "vfe2";
+\t\t\tclocks = <{camcc_ph} 0x47 {camcc_ph} 0x1e {camcc_ph} 0x1d
+\t\t\t\t  {camcc_ph} 0x15 {camcc_ph} 0x18 {camcc_ph} 0x17
+\t\t\t\t  {camcc_ph} 0x2b {camcc_ph} 0x23
+\t\t\t\t  {camcc_ph} 0x2c {camcc_ph} 0x25
+\t\t\t\t  {camcc_ph} 0x2d {camcc_ph} 0x27
+\t\t\t\t  {camcc_ph} 0x2e {camcc_ph} 0x29
+\t\t\t\t  {camcc_ph} 0x4d {camcc_ph} 0x53 {camcc_ph} 0x59
+\t\t\t\t  {camcc_ph} 0x4a {camcc_ph} 0x49 {camcc_ph} 0x4c
+\t\t\t\t  {camcc_ph} 0x50 {camcc_ph} 0x4f {camcc_ph} 0x52
+\t\t\t\t  {camcc_ph} 0x56 {camcc_ph} 0x55 {camcc_ph} 0x58>;
+\t\t\tclock-names = "soc_ahb", "cpas_ahb", "core_ahb",
+\t\t\t\t      "camnoc_axi_hf", "camnoc_rt_axi", "camnoc_nrt_axi",
+\t\t\t\t      "csiphy0", "csiphy0_timer",
+\t\t\t\t      "csiphy1", "csiphy1_timer",
+\t\t\t\t      "csiphy2", "csiphy2_timer",
+\t\t\t\t      "csiphy3", "csiphy3_timer",
+\t\t\t\t      "csi0", "csi1", "csi2",
+\t\t\t\t      "vfe0", "vfe0_ahb", "vfe0_cphy_rx",
+\t\t\t\t      "vfe1", "vfe1_ahb", "vfe1_cphy_rx",
+\t\t\t\t      "vfe2", "vfe2_ahb", "vfe2_cphy_rx";
+\t\t\tinterrupts = <0x00 0x1d0 0x01>,
+\t\t\t\t     <0x00 0x1d2 0x01>,
+\t\t\t\t     <0x00 0xcb 0x01>,
+\t\t\t\t     <0x00 0x1dd 0x01>,
+\t\t\t\t     <0x00 0x1de 0x01>,
+\t\t\t\t     <0x00 0x1df 0x01>,
+\t\t\t\t     <0x00 0x1c0 0x01>,
+\t\t\t\t     <0x00 0x25a 0x01>,
+\t\t\t\t     <0x00 0x25c 0x01>,
+\t\t\t\t     <0x00 0x2b0 0x01>;
+\t\t\tinterrupt-names = "csid0", "csid1", "csid2",
+\t\t\t\t\t  "csiphy0", "csiphy1", "csiphy2", "csiphy3",
+\t\t\t\t\t  "vfe0", "vfe1", "vfe2";
+\t\t\tinterconnects = <{gem_noc_ph} 0x02 0x07 {cnoc_cfg_ph} 0x03 0x07
+\t\t\t\t\t {mmss_noc_ph} 0x00 0x07 {mc_virt_ph} 0x01 0x07>;
+\t\t\tinterconnect-names = "ahb", "hf_mnoc";
+\t\t\tiommus = <{smmu_ph} 0x880 0x20>;
+\t\t\tdma-coherent;
+\t\t\tpower-domains = <{camcc_ph} 0x00>;
+\t\t\tvdd-csiphy-0p9-supply = <{l2b_ph}>;
+\t\t\tvdd-csiphy-1p2-supply = <{l4b_ph}>;
+\t\t\tstatus = "okay";
+
+\t\t\tports {{
+\t\t\t\t#address-cells = <0x01>;
+\t\t\t\t#size-cells = <0x00>;
+
+\t\t\t\tport@3 {{
+\t\t\t\t\treg = <0x03>;
+
+\t\t\t\t\tendpoint {{
+\t\t\t\t\t\tclock-lanes = <0x07>;
+\t\t\t\t\t\tdata-lanes = <0x00 0x01 0x02 0x03>;
+\t\t\t\t\t\tremote-endpoint = <{ph_imx355_ep}>;
+\t\t\t\t\t\tphandle = <{ph_csiphy3_ep}>;
+\t\t\t\t\t}};
+\t\t\t\t}};
+\t\t\t}};
+\t\t}};"""
+    dts = replace_node_block(dts, r'^\t\tqcom,cci1@ac16000 \{$', cci1_and_camss)
+    dts = dts.replace('"/soc/qcom,cci1@ac16000"', '"/soc/cci@ac16000"')
+    return dts
+
+
 def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.Path, out_dtb: pathlib.Path | None) -> None:
     raw = stock_vboot_path.read_bytes()
     stock = lzma.decompress(raw) if stock_vboot_path.suffix == ".xz" else raw
@@ -1790,6 +2176,7 @@ def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.P
         dts = patch_audio_i2c(dts)
         dts = patch_pmic_glink(dts)
         dts = patch_bluetooth(dts)
+        dts = patch_camera(dts)
 
         patched_dts.write_text(dts)
         subprocess.check_call(["dtc", "-q", "-@", "-I", "dts", "-O", "dtb", "-o", str(patched_dtb), str(patched_dts)])

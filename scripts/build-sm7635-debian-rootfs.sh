@@ -559,7 +559,7 @@ main() {
 		gnome-console nautilus gnome-text-editor gnome-calculator
 		libgl1-mesa-dri libegl-mesa0 libgles2 mesa-utils-bin libinput-bin libinput-tools grim wlr-randr
 		network-manager wpasupplicant iw wireless-regdb bluez rfkill systemd-timesyncd
-		alsa-utils i2c-tools
+		alsa-utils i2c-tools v4l-utils
 		fonts-dejavu-core fonts-lato fonts-noto-core hunspell-en-us
 	)
 	local pkg_csv

@@ -91,7 +91,12 @@ KERNEL_VER=$(uname -v)
 sync_newroot_helpers() {
 	mkdir -p "/newroot/lib/modules/${KERNEL_REL}" /newroot/sbin /newroot/bin \
 		/newroot/root/.ssh /newroot/vendor/firmware_mnt /newroot/readonly/vendor
-	cp -f /lib/modules/*.ko "/newroot/lib/modules/${KERNEL_REL}/" 2>/dev/null || true
+	for _k in /lib/modules/*.ko; do
+		[ -e "$_k" ] || continue
+		if grep -q "vermagic=${KERNEL_REL} " "$_k" 2>/dev/null; then
+			cp -f "$_k" "/newroot/lib/modules/${KERNEL_REL}/" 2>/dev/null || true
+		fi
+	done
 	cp -f /sbin/omnipha-root-init /newroot/sbin/omnipha-root-init 2>/dev/null || true
 	cp -f /sbin/gadget-setup.sh /newroot/sbin/gadget-setup.sh
 	cp -f /sbin/reboot-bootloader /newroot/sbin/reboot-bootloader

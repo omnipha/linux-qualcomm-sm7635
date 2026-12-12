@@ -30,9 +30,14 @@
 
 #define TFE_IRQ_STATUS_0				(0x04c)
 
-#define BUS_REG(a)					(0xa00 + (a))
+static inline u32 tfe_bus_base(const struct vfe_device *vfe)
+{
+	return (vfe->camss->res->version == CAMSS_MILOS) ? 0x1800 : 0x0a00;
+}
 
-#define TFE_BUS_IRQ_MASK_0				BUS_REG(0x18)
+#define BUS_REG(vfe, a)					(tfe_bus_base(vfe) + (a))
+
+#define TFE_BUS_IRQ_MASK_0(vfe)				BUS_REG(vfe, 0x18)
 #define		TFE_BUS_IRQ_MASK_RUP_DONE_MASK	GENMASK(3, 0)
 #define		TFE_BUS_IRQ_MASK_RUP_DONE(sc)	FIELD_PREP(TFE_BUS_IRQ_MASK_RUP_DONE_MASK, BIT(sc))
 #define		TFE_BUS_IRQ_MASK_BUF_DONE_MASK	GENMASK(15, 8)
@@ -41,37 +46,42 @@
 #define		TFE_BUS_IRQ_MASK_0_VIOL		BIT(30)
 #define		TFE_BUS_IRQ_MASK_0_IMG_VIOL	BIT(31)
 
-#define TFE_BUS_IRQ_MASK_1				BUS_REG(0x1c)
-#define TFE_BUS_IRQ_CLEAR_0				BUS_REG(0x20)
-#define TFE_BUS_IRQ_STATUS_0				BUS_REG(0x28)
-#define TFE_BUS_IRQ_CMD					BUS_REG(0x30)
+#define TFE_BUS_IRQ_MASK_1(vfe)				BUS_REG(vfe, 0x1c)
+#define TFE_BUS_IRQ_CLEAR_0(vfe)			BUS_REG(vfe, 0x20)
+#define TFE_BUS_IRQ_STATUS_0(vfe)			BUS_REG(vfe, 0x28)
+#define TFE_BUS_IRQ_CMD(vfe)				BUS_REG(vfe, 0x30)
 #define		TFE_BUS_IRQ_CMD_CLEAR		BIT(0)
 
-#define TFE_BUS_STATUS_CLEAR				BUS_REG(0x60)
-#define TFE_BUS_VIOLATION_STATUS			BUS_REG(0x64)
-#define TFE_BUS_OVERFLOW_STATUS				BUS_REG(0x68)
-#define TFE_BUS_IMAGE_SZ_VIOLATION_STATUS		BUS_REG(0x70)
+#define TFE_BUS_STATUS_CLEAR(vfe)			BUS_REG(vfe, 0x60)
+#define TFE_BUS_VIOLATION_STATUS(vfe)			BUS_REG(vfe, 0x64)
+#define TFE_BUS_OVERFLOW_STATUS(vfe)			BUS_REG(vfe, 0x68)
+#define TFE_BUS_IMAGE_SZ_VIOLATION_STATUS(vfe)		BUS_REG(vfe, 0x70)
 
-#define TFE_BUS_CLIENT_CFG(c)				BUS_REG(0x200 + (c) * 0x100)
+#define TFE_BUS_CLIENT_CFG(vfe, c)			BUS_REG(vfe, 0x200 + (c) * 0x100)
 #define		TFE_BUS_CLIENT_CFG_EN		BIT(0)
 #define		TFE_BUS_CLIENT_CFG_AUTORECOVER	BIT(4)
 #define		TFE_BUS_CLIENT_CFG_MODE_FRAME	BIT(16)
-#define TFE_BUS_IMAGE_ADDR(c)				BUS_REG(0x204 + (c) * 0x100)
-#define TFE_BUS_FRAME_INCR(c)				BUS_REG(0x208 + (c) * 0x100)
-#define TFE_BUS_IMAGE_CFG_0(c)				BUS_REG(0x20c + (c) * 0x100)
+#define TFE_BUS_IMAGE_ADDR(vfe, c)			BUS_REG(vfe, 0x204 + (c) * 0x100)
+#define TFE_BUS_FRAME_INCR(vfe, c)			BUS_REG(vfe, 0x208 + (c) * 0x100)
+#define TFE_BUS_IMAGE_CFG_0(vfe, c)			BUS_REG(vfe, 0x20c + (c) * 0x100)
 #define		TFE_BUS_IMAGE_CFG_0_DEFAULT	0xffff
-#define TFE_BUS_IMAGE_CFG_1(c)				BUS_REG(0x210 + (c) * 0x100)
-#define TFE_BUS_IMAGE_CFG_2(c)				BUS_REG(0x214 + (c) * 0x100)
+#define TFE_BUS_IMAGE_CFG_1(vfe, c)			BUS_REG(vfe, 0x210 + (c) * 0x100)
+#define TFE_BUS_IMAGE_CFG_2(vfe, c)			BUS_REG(vfe, 0x214 + (c) * 0x100)
 #define		TFE_BUS_IMAGE_CFG_2_DEFAULT	0xffff
-#define TFE_BUS_PACKER_CFG(c)				BUS_REG(0x218 + (c) * 0x100)
+#define TFE_BUS_PACKER_CFG(vfe, c)			BUS_REG(vfe, 0x218 + (c) * 0x100)
+#define		TFE_BUS_PACKER_CFG_FMT_PLAIN128	0x0
 #define		TFE_BUS_PACKER_CFG_FMT_PLAIN8	0x1
 #define		TFE_BUS_PACKER_CFG_FMT_PLAIN64	0xa
 #define		TFE_BUS_PACKER_CFG_FMT_MIPI10	0xc
 #define		TFE_BUS_PACKER_CFG_FMT_MIPI12	0xd
-#define TFE_BUS_IRQ_SUBSAMPLE_CFG_0(c)			BUS_REG(0x230 + (c) * 0x100)
-#define TFE_BUS_IRQ_SUBSAMPLE_CFG_1(c)			BUS_REG(0x234 + (c) * 0x100)
-#define TFE_BUS_FRAMEDROP_CFG_0(c)			BUS_REG(0x238 + (c) * 0x100)
-#define TFE_BUS_FRAMEDROP_CFG_1(c)			BUS_REG(0x23c + (c) * 0x100)
+#define TFE_BUS_BW_LIMIT(vfe, c)			BUS_REG(vfe, 0x21c + (c) * 0x100)
+#define TFE_BUS_IRQ_SUBSAMPLE_CFG_0(vfe, c)		BUS_REG(vfe, 0x230 + (c) * 0x100)
+#define TFE_BUS_IRQ_SUBSAMPLE_CFG_1(vfe, c)		BUS_REG(vfe, 0x234 + (c) * 0x100)
+#define TFE_BUS_FRAMEDROP_CFG_0(vfe, c)			BUS_REG(vfe, 0x238 + (c) * 0x100)
+#define TFE_BUS_FRAMEDROP_CFG_1(vfe, c)			BUS_REG(vfe, 0x23c + (c) * 0x100)
+
+#define TFE665_RDI_MODULE_CFG(rdi)			(0x0660 + (rdi) * 0x200)
+#define		TFE665_RDI_MODULE_CFG_EN		BIT(0)
 
 #define PP_CROP_REG(a)					(0x2800 + (a))
 #define TFE_PP_CROP_CFG					PP_CROP_REG(0x60)
@@ -192,10 +202,10 @@ static irqreturn_t vfe_isr(int irq, void *dev)
 	}
 
 	if (status & TFE_IRQ_MASK_0_BUS_WR) {
-		u32 bus_status = readl_relaxed(vfe->base + TFE_BUS_IRQ_STATUS_0);
+		u32 bus_status = readl_relaxed(vfe->base + TFE_BUS_IRQ_STATUS_0(vfe));
 
-		writel_relaxed(bus_status, vfe->base + TFE_BUS_IRQ_CLEAR_0);
-		writel_relaxed(TFE_BUS_IRQ_CMD_CLEAR, vfe->base + TFE_BUS_IRQ_CMD);
+		writel_relaxed(bus_status, vfe->base + TFE_BUS_IRQ_CLEAR_0(vfe));
+		writel_relaxed(TFE_BUS_IRQ_CMD_CLEAR, vfe->base + TFE_BUS_IRQ_CMD(vfe));
 
 		for (i = 0; i < TFE_IFACE_NUM; i++) {
 			if (bus_status & TFE_BUS_IRQ_MASK_RUP_DONE(i))
@@ -220,9 +230,9 @@ static irqreturn_t vfe_isr(int irq, void *dev)
 					    vfe->id);
 	}
 
-	status = readl_relaxed(vfe->base + TFE_BUS_OVERFLOW_STATUS);
+	status = readl_relaxed(vfe->base + TFE_BUS_OVERFLOW_STATUS(vfe));
 	if (status) {
-		writel_relaxed(status, vfe->base + TFE_BUS_STATUS_CLEAR);
+		writel_relaxed(status, vfe->base + TFE_BUS_STATUS_CLEAR(vfe));
 		for (i = 0; i < TFE_CLI_NUM; i++) {
 			if (status & BIT(i))
 				dev_err_ratelimited(vfe->camss->dev,
@@ -246,7 +256,7 @@ static void vfe_enable_irq(struct vfe_device *vfe)
 	       vfe->base + TFE_IRQ_MASK_0);
 	writel(TFE_BUS_IRQ_MASK_RUP_DONE_MASK | TFE_BUS_IRQ_MASK_BUF_DONE_MASK |
 	       TFE_BUS_IRQ_MASK_0_CONS_VIOL | TFE_BUS_IRQ_MASK_0_VIOL |
-	       TFE_BUS_IRQ_MASK_0_IMG_VIOL, vfe->base + TFE_BUS_IRQ_MASK_0);
+	       TFE_BUS_IRQ_MASK_0_IMG_VIOL, vfe->base + TFE_BUS_IRQ_MASK_0(vfe));
 }
 
 static void vfe_wm_update(struct vfe_device *vfe, u8 wm, u32 addr,
@@ -254,7 +264,7 @@ static void vfe_wm_update(struct vfe_device *vfe, u8 wm, u32 addr,
 {
 	u8 client = tfe_wm_client_map[wm];
 
-	writel_relaxed(addr, vfe->base + TFE_BUS_IMAGE_ADDR(client));
+	writel_relaxed(addr, vfe->base + TFE_BUS_IMAGE_ADDR(vfe, client));
 }
 
 static u32 vfe_packer_format(struct vfe_device *vfe, u32 pixelformat)
@@ -301,35 +311,45 @@ static void vfe_wm_start(struct vfe_device *vfe, u8 wm, struct vfe_line *line)
 
 		/* Write Engine */
 		writel_relaxed(pix->width | (pix->height << 16),
-			       vfe->base + TFE_BUS_IMAGE_CFG_0(client));
-		writel_relaxed(0u, vfe->base + TFE_BUS_IMAGE_CFG_1(client));
-		writel_relaxed(stride, vfe->base + TFE_BUS_IMAGE_CFG_2(client));
-		writel_relaxed(stride * pix->height, vfe->base + TFE_BUS_FRAME_INCR(client));
+			       vfe->base + TFE_BUS_IMAGE_CFG_0(vfe, client));
+		writel_relaxed(0u, vfe->base + TFE_BUS_IMAGE_CFG_1(vfe, client));
+		writel_relaxed(stride, vfe->base + TFE_BUS_IMAGE_CFG_2(vfe, client));
+		writel_relaxed(stride * pix->height, vfe->base + TFE_BUS_FRAME_INCR(vfe, client));
 		writel_relaxed(vfe_packer_format(vfe, pix->pixelformat),
-			       vfe->base + TFE_BUS_PACKER_CFG(client));
+			       vfe->base + TFE_BUS_PACKER_CFG(vfe, client));
 
 		cfg |= TFE_BUS_CLIENT_CFG_AUTORECOVER;
 	} else { /* RDI - Frame based */
+		u32 packer_fmt = (vfe->camss->res->version == CAMSS_MILOS) ?
+				 TFE_BUS_PACKER_CFG_FMT_PLAIN128 :
+				 TFE_BUS_PACKER_CFG_FMT_PLAIN64;
+
 		writel_relaxed(TFE_BUS_IMAGE_CFG_0_DEFAULT,
-			       vfe->base + TFE_BUS_IMAGE_CFG_0(client));
-		writel_relaxed(0u, vfe->base + TFE_BUS_IMAGE_CFG_1(client));
+			       vfe->base + TFE_BUS_IMAGE_CFG_0(vfe, client));
+		writel_relaxed(0u, vfe->base + TFE_BUS_IMAGE_CFG_1(vfe, client));
 		writel_relaxed(TFE_BUS_IMAGE_CFG_2_DEFAULT,
-			       vfe->base + TFE_BUS_IMAGE_CFG_2(client));
-		writel_relaxed(stride * pix->height, vfe->base + TFE_BUS_FRAME_INCR(client));
-		writel_relaxed(TFE_BUS_PACKER_CFG_FMT_PLAIN64,
-			       vfe->base + TFE_BUS_PACKER_CFG(client));
+			       vfe->base + TFE_BUS_IMAGE_CFG_2(vfe, client));
+		writel_relaxed(stride * pix->height, vfe->base + TFE_BUS_FRAME_INCR(vfe, client));
+		writel_relaxed(packer_fmt,
+			       vfe->base + TFE_BUS_PACKER_CFG(vfe, client));
+		if (vfe->camss->res->version == CAMSS_MILOS)
+			writel_relaxed(0xf, vfe->base + TFE_BUS_BW_LIMIT(vfe, client));
 		cfg |= TFE_BUS_CLIENT_CFG_MODE_FRAME;
+		if (vfe->camss->res->version == CAMSS_MILOS &&
+		    client >= TFE_CLI_RDI0 && client <= TFE_CLI_RDI2)
+			writel_relaxed(TFE665_RDI_MODULE_CFG_EN,
+				       vfe->base + TFE665_RDI_MODULE_CFG(client - TFE_CLI_RDI0));
 	}
 
 	/* No dropped frames, one irq per frame */
-	writel_relaxed(0, vfe->base + TFE_BUS_FRAMEDROP_CFG_0(client));
-	writel_relaxed(1, vfe->base + TFE_BUS_FRAMEDROP_CFG_1(client));
-	writel_relaxed(0, vfe->base + TFE_BUS_IRQ_SUBSAMPLE_CFG_0(client));
-	writel_relaxed(1, vfe->base + TFE_BUS_IRQ_SUBSAMPLE_CFG_1(client));
+	writel_relaxed(0, vfe->base + TFE_BUS_FRAMEDROP_CFG_0(vfe, client));
+	writel_relaxed(1, vfe->base + TFE_BUS_FRAMEDROP_CFG_1(vfe, client));
+	writel_relaxed(0, vfe->base + TFE_BUS_IRQ_SUBSAMPLE_CFG_0(vfe, client));
+	writel_relaxed(1, vfe->base + TFE_BUS_IRQ_SUBSAMPLE_CFG_1(vfe, client));
 
 	vfe_enable_irq(vfe);
 
-	writel(cfg, vfe->base + TFE_BUS_CLIENT_CFG(client));
+	writel(cfg, vfe->base + TFE_BUS_CLIENT_CFG(vfe, client));
 
 	dev_dbg(vfe->camss->dev, "VFE%u: Started client %u width %u height %u stride %u\n",
 		vfe->id, client, pix->width, pix->height, stride);
@@ -339,7 +359,10 @@ static void vfe_wm_stop(struct vfe_device *vfe, u8 wm)
 {
 	u8 client = tfe_wm_client_map[wm];
 
-	writel(0, vfe->base + TFE_BUS_CLIENT_CFG(client));
+	writel(0, vfe->base + TFE_BUS_CLIENT_CFG(vfe, client));
+	if (vfe->camss->res->version == CAMSS_MILOS &&
+	    client >= TFE_CLI_RDI0 && client <= TFE_CLI_RDI2)
+		writel_relaxed(0, vfe->base + TFE665_RDI_MODULE_CFG(client - TFE_CLI_RDI0));
 
 	dev_dbg(vfe->camss->dev, "VFE%u: Stopped client %u\n", vfe->id, client);
 }

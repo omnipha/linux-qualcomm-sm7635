@@ -4536,6 +4536,126 @@ static const struct resources_wrapper csid_wrapper_res_x1e80100 = {
 	.reg = "csid_wrapper",
 };
 
+#define MILOS_CSIPHY_RES(idx)						\
+	{								\
+		.regulators = {						\
+			{ .supply = "vdd-csiphy-0p9" },			\
+			{ .supply = "vdd-csiphy-1p2" },			\
+		},							\
+		.clock = {						\
+			"soc_ahb",					\
+			"cpas_ahb",					\
+			"csiphy" #idx,					\
+			"csiphy" #idx "_timer",				\
+		},							\
+		.clock_rate = {						\
+			{ 0 },						\
+			{ 0 },						\
+			{ 200000000, 300000000, 400000000 },		\
+			{ 300000000 },					\
+		},							\
+		.reg = { "csiphy" #idx },				\
+		.interrupt = { "csiphy" #idx },				\
+		.csiphy = {						\
+			.id = idx,					\
+			.hw_ops = &csiphy_ops_3ph_1_0,			\
+			.formats = &csiphy_formats_sdm845,		\
+		},							\
+	}
+
+static const struct camss_subdev_resources csiphy_res_milos[] = {
+	MILOS_CSIPHY_RES(0),
+	MILOS_CSIPHY_RES(1),
+	MILOS_CSIPHY_RES(2),
+	MILOS_CSIPHY_RES(3),
+};
+
+#define MILOS_CSID_RES(idx)						\
+	{								\
+		.regulators = {},					\
+		.clock = {						\
+			"soc_ahb",					\
+			"cpas_ahb",					\
+			"vfe" #idx "_ahb",				\
+			"csi" #idx,					\
+			"vfe" #idx "_cphy_rx",				\
+			"vfe" #idx,					\
+		},							\
+		.clock_rate = {						\
+			{ 0 },						\
+			{ 0 },						\
+			{ 0 },						\
+			{ 200000000, 300000000, 400000000 },		\
+			{ 0 },						\
+			{ 0 },						\
+		},							\
+		.reg = { "csid" #idx },					\
+		.interrupt = { "csid" #idx },				\
+		.csid = {						\
+			.hw_ops = &csid_ops_340,			\
+			.parent_dev_ops = &vfe_parent_dev_ops,		\
+			.formats = &csid_formats_gen2,			\
+		},							\
+	}
+
+static const struct camss_subdev_resources csid_res_milos[] = {
+	MILOS_CSID_RES(0),
+	MILOS_CSID_RES(1),
+	MILOS_CSID_RES(2),
+};
+
+#define MILOS_VFE_RES(idx)						\
+	{								\
+		.regulators = {},					\
+		.clock = {						\
+			"soc_ahb",					\
+			"cpas_ahb",					\
+			"core_ahb",					\
+			"camnoc_axi_hf",				\
+			"camnoc_rt_axi",				\
+			"camnoc_nrt_axi",				\
+			"vfe" #idx "_ahb",				\
+			"vfe" #idx,					\
+		},							\
+		.clock_rate = {						\
+			{ 0 },						\
+			{ 0 },						\
+			{ 0 },						\
+			{ 0 },						\
+			{ 0 },						\
+			{ 0 },						\
+			{ 0 },						\
+			{ 350000000, 570000000, 600000000, 725000000 },	\
+		},							\
+		.reg = { "vfe" #idx },					\
+		.interrupt = { "vfe" #idx },				\
+		.vfe = {						\
+			.line_num = 4,					\
+			.hw_ops = &vfe_ops_340,				\
+			.formats_rdi = &vfe_formats_rdi_845,		\
+			.formats_pix = &vfe_formats_pix_845,		\
+		},							\
+	}
+
+static const struct camss_subdev_resources vfe_res_milos[] = {
+	MILOS_VFE_RES(0),
+	MILOS_VFE_RES(1),
+	MILOS_VFE_RES(2),
+};
+
+static const struct resources_icc icc_res_milos[] = {
+	{
+		.name = "ahb",
+		.icc_bw_tbl.avg = 38400,
+		.icc_bw_tbl.peak = 76800,
+	},
+	{
+		.name = "hf_mnoc",
+		.icc_bw_tbl.avg = 2097152,
+		.icc_bw_tbl.peak = 2097152,
+	},
+};
+
 /*
  * camss_add_clock_margin - Add margin to clock frequency rate
  * @rate: Clock frequency rate
@@ -5739,7 +5859,20 @@ static const struct camss_resources x1e80100_resources = {
 	.vfe_num = ARRAY_SIZE(vfe_res_x1e80100),
 };
 
+static const struct camss_resources milos_resources = {
+	.version = CAMSS_MILOS,
+	.csiphy_res = csiphy_res_milos,
+	.csid_res = csid_res_milos,
+	.vfe_res = vfe_res_milos,
+	.icc_res = icc_res_milos,
+	.icc_path_num = ARRAY_SIZE(icc_res_milos),
+	.csiphy_num = ARRAY_SIZE(csiphy_res_milos),
+	.csid_num = ARRAY_SIZE(csid_res_milos),
+	.vfe_num = ARRAY_SIZE(vfe_res_milos),
+};
+
 static const struct of_device_id camss_dt_match[] = {
+	{ .compatible = "qcom,milos-camss", .data = &milos_resources },
 	{ .compatible = "qcom,msm8916-camss", .data = &msm8916_resources },
 	{ .compatible = "qcom,msm8939-camss", .data = &msm8939_resources },
 	{ .compatible = "qcom,msm8953-camss", .data = &msm8953_resources },
