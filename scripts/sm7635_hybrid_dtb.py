@@ -2533,6 +2533,38 @@ def patch_cdsp(dts: str) -> str:
     return dts
 
 
+def patch_flash_led(dts: str) -> str:
+    """Replace stock qcom,flash_led@ee00 under pmxr2230@1 with mainline leds-qcom-flash node."""
+    flash_ph = get_phandle(dts, r'^\t\t\t\tqcom,flash_led@ee00 \{$')
+    flash_new = f"""\t\t\t\tled-controller@ee00 {{
+\t\t\t\t\tcompatible = "qcom,pm7550-flash-led", "qcom,spmi-flash-led";
+\t\t\t\t\treg = <0xee00>;
+\t\t\t\t\tstatus = "okay";
+\t\t\t\t\tphandle = <{flash_ph}>;
+
+\t\t\t\t\tled-0 {{
+\t\t\t\t\t\tfunction = "flash";
+\t\t\t\t\t\tcolor = <0x00>;
+\t\t\t\t\t\tled-sources = <0x01 0x04>;
+\t\t\t\t\t\tled-max-microamp = <0x55730>;
+\t\t\t\t\t\tflash-max-microamp = <0x16e360>;
+\t\t\t\t\t\tflash-max-timeout-us = <0x61a80>;
+\t\t\t\t\t}};
+\t\t\t\t}};"""
+    dts = replace_node_block(dts, r'^\t\t\t\tqcom,flash_led@ee00 \{$', flash_new)
+    dts = re.sub(
+        r'^\t\tpmxr2230_(?:flash[0-3]|torch[0-3]|switch[0-2]) = "[^"]+";\n',
+        '',
+        dts,
+        flags=re.M,
+    )
+    dts = dts.replace(
+        '"/soc/qcom,spmi@c42d000/qcom,pmxr2230@1/qcom,flash_led@ee00"',
+        '"/soc/qcom,spmi@c42d000/qcom,pmxr2230@1/led-controller@ee00"',
+    )
+    return dts
+
+
 def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.Path, out_dtb: pathlib.Path | None) -> None:
     raw = stock_vboot_path.read_bytes()
     stock = lzma.decompress(raw) if stock_vboot_path.suffix == ".xz" else raw
@@ -2588,6 +2620,7 @@ def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.P
         dts = patch_fingerprint(dts)
         dts = patch_mpss(dts)
         dts = patch_cdsp(dts)
+        dts = patch_flash_led(dts)
 
         patched_dts.write_text(dts)
         subprocess.check_call(["dtc", "-q", "-@", "-I", "dts", "-O", "dtb", "-o", str(patched_dtb), str(patched_dts)])
