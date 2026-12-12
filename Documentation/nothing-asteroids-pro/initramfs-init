@@ -120,6 +120,21 @@ if [ -x /bin/dropbear ]; then
 	fi
 fi
 
+# Unblank fb0 explicitly on cold boot (fbmem defaults to FB_BLANK_POWERDOWN=4).
+[ -w /sys/class/graphics/fb0/blank ] && echo 0 >/sys/class/graphics/fb0/blank 2>/dev/null || true
+
+FB_NAME=$(cat /sys/class/graphics/fb0/name 2>/dev/null || echo unknown)
+FB_BLANK=$(cat /sys/class/graphics/fb0/blank 2>/dev/null || echo '?')
+TTY_SZ=$(stty -F /dev/tty0 size 2>/dev/null | awk '{print $2 "x" $1}' || echo '67x74')
+BL_INFO="none"
+for bl in /sys/class/backlight/*; do
+	[ -r "$bl/brightness" ] || continue
+	bl_cur=$(cat "$bl/brightness" 2>/dev/null || echo '?')
+	bl_max=$(cat "$bl/max_brightness" 2>/dev/null || echo '?')
+	BL_INFO="${bl##*/} (${bl_cur}/${bl_max})"
+	break
+done
+
 cat >/etc/motd <<EOF
 ===================================================================
  Omnipha Mainline Linux — Nothing Phone (3a) Pro (SM7635 / mb003)
@@ -127,8 +142,8 @@ cat >/etc/motd <<EOF
  Kernel:  ${KERNEL_REL} (${KERNEL_VER})
  USB:     18d1:4ee2 (usb0 172.16.42.2/24 + ttyGS0)
  SSH:     ssh root@172.16.42.2 (key-only Dropbear)
- Console: /dev/tty0 (msmdrmfb + fbcon)
- Backlight: /sys/class/backlight/ae94000.dsi.0
+ Console: /dev/tty0 (${FB_NAME}, blank=${FB_BLANK}, ${TTY_SZ})
+ Backlight: ${BL_INFO}
 ===================================================================
 EOF
 cp /etc/motd /etc/issue
@@ -136,6 +151,16 @@ cp /etc/motd /etc/issue
 if [ -c /dev/tty0 ]; then
 	cat /etc/motd >/dev/tty0 2>/dev/null || true
 	ip -4 -o addr show dev usb0 >/dev/tty0 2>/dev/null || true
+	# Re-print banner once after deferred_probe_timeout (~11s sync_state log burst).
+	(
+		sleep 12
+		if [ -c /dev/tty0 ]; then
+			printf '\n' >/dev/tty0 2>/dev/null || true
+			cat /etc/motd >/dev/tty0 2>/dev/null || true
+			ip -4 -o addr show dev usb0 >/dev/tty0 2>/dev/null || true
+			printf '/ # ' >/dev/tty0 2>/dev/null || true
+		fi
+	) &
 fi
 
 if [ -c /dev/ttyGS0 ]; then
