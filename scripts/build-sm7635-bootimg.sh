@@ -176,7 +176,7 @@ if [ "$SKIP_KERNEL" -eq 0 ]; then
 		make -C "$ROOT" O="$OUT_DIR" ARCH=arm64 LLVM=1 omnipha_sm7635_defconfig
 	fi
 	make -C "$ROOT" -j "$JOBS" O="$OUT_DIR" ARCH=arm64 LLVM=1 \
-		Image.gz qcom/milos-nothing-asteroids-pro.dtb \
+		Image.gz modules qcom/milos-nothing-asteroids-pro.dtb \
 		qcom/milos-nothing-asteroids.dtb qcom/milos-fairphone-fp6.dtb
 fi
 
@@ -193,7 +193,7 @@ for opt in CONFIG_USB_GADGET CONFIG_CONFIGFS_FS CONFIG_USB_CONFIGFS \
 	CONFIG_USB_DWC3 CONFIG_USB_DWC3_QCOM \
 	CONFIG_PHY_SNPS_EUSB2 CONFIG_PHY_QCOM_EUSB2_REPEATER \
 	CONFIG_DRM_SIMPLEDRM CONFIG_DRM_FBDEV_EMULATION \
-	CONFIG_DRM_MSM CONFIG_SM_DISPCC_MILOS \
+	CONFIG_SM_DISPCC_MILOS \
 	CONFIG_BACKLIGHT_CLASS_DEVICE CONFIG_DRM_PANEL_RAYDIUM_RM69220 \
 	CONFIG_VT CONFIG_VT_CONSOLE CONFIG_FRAMEBUFFER_CONSOLE \
 	CONFIG_FONT_TER16x32 CONFIG_PSTORE CONFIG_PSTORE_RAM \
@@ -202,6 +202,7 @@ for opt in CONFIG_USB_GADGET CONFIG_CONFIGFS_FS CONFIG_USB_CONFIGFS \
 	CONFIG_RD_LZ4; do
 	grep -qx "${opt}=y" "$OUT_DIR/.config" || die "kernel .config missing ${opt}=y"
 done
+grep -Eq "^CONFIG_DRM_MSM=[ym]$" "$OUT_DIR/.config" || die "kernel .config missing CONFIG_DRM_MSM=[ym]"
 
 # Validate host SSH public key (never committed to git)
 [ -s "$PUBKEY" ] || die "missing SSH public key: $PUBKEY (pass --pubkey PATH)"
@@ -308,10 +309,24 @@ install -m 0755 "$BB" "$IROOT/bin/busybox"
 for applet in sh ash ip ifconfig ping sleep mount umount mkdir mknod ln cp mv rm \
 	ls cat echo printf grep awk sed tr wc head tail uname hostname dmesg ps \
 	kill reboot poweroff sync touch chmod chown setsid cttyhack seq id env \
+	insmod rmmod lsmod modprobe \
 	pwd find stat sha256sum dd df free uptime date clear reset stty getty login; do
 	ln -sf busybox "$IROOT/bin/$applet"
 done
 ln -sf ../bin/busybox "$IROOT/sbin/init"
+
+if grep -qx "CONFIG_DRM_MSM=m" "$OUT_DIR/.config"; then
+	mkdir -p "$IROOT/lib/modules"
+	for ko in \
+		"$OUT_DIR/drivers/gpu/drm/scheduler/gpu-sched.ko" \
+		"$OUT_DIR/drivers/gpu/drm/msm/msm.ko"; do
+		[ -f "$ko" ] || die "missing built module: $ko"
+		install -m 0644 "$ko" "$IROOT/lib/modules/$(basename "$ko")"
+		if command -v llvm-strip >/dev/null 2>&1; then
+			llvm-strip --strip-unneeded "$IROOT/lib/modules/$(basename "$ko")"
+		fi
+	done
+fi
 
 install -m 0755 "$DROPBEAR_CACHED" "$IROOT/bin/dropbear"
 install -m 0644 "$DROPBEAR_LICENSE_CACHED" "$IROOT/usr/share/doc/dropbear/LICENSE"
