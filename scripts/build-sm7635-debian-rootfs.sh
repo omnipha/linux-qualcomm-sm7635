@@ -557,7 +557,7 @@ main() {
 		gnome-session-bin gnome-settings-daemon librsvg2-common gnome-backgrounds
 		libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 gstreamer1.0-plugins-base gsettings-desktop-schemas mutter-common feedbackd
 		gnome-console nautilus gnome-text-editor gnome-calculator
-		libgl1-mesa-dri libegl-mesa0 libgles2 mesa-utils-bin libinput-bin libinput-tools grim wlr-randr
+		libgl1-mesa-dri libegl-mesa0 libgles2 mesa-utils-bin libinput-bin libinput-tools evtest grim wlr-randr
 		network-manager wpasupplicant iw wireless-regdb bluez rfkill systemd-timesyncd
 		alsa-utils i2c-tools v4l-utils
 		fonts-dejavu-core fonts-lato fonts-noto-core hunspell-en-us
