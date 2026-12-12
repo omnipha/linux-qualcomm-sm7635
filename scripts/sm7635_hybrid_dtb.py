@@ -171,6 +171,8 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
     l2b_ph = get_phandle(dts, r'^\t\t\t\t\tregulator-pm7550-l2 \{$')
     l3b_ph = get_phandle(dts, r'^\t\t\t\t\tregulator-pm7550-l3 \{$')
     l4b_ph = get_phandle(dts, r'^\t\t\t\t\tregulator-pm7550-l4 \{$')
+    l11b_ph = get_phandle(dts, r'^\t\t\t\t\tregulator-pm7550-l11 \{$')
+    l22b_ph = get_phandle(dts, r'^\t\t\t\t\tregulator-pm7550-l22 \{$')
 
     gcc_ph = get_phandle(dts, r'^\t\tclock-controller@100000 \{$')
     gcc_clocks = get_direct_prop(dts, r'^\t\tclock-controller@100000 \{$', "clocks").split()
@@ -389,6 +391,14 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
 \t\t\t\t\tphandle = <{ph_l9b}>;
 \t\t\t\t}};
 
+\t\t\t\tldo11 {{
+\t\t\t\t\tregulator-name = "vreg_l11b";
+\t\t\t\t\tregulator-min-microvolt = <0x1b7740>;
+\t\t\t\t\tregulator-max-microvolt = <0x1b7740>;
+\t\t\t\t\tregulator-initial-mode = <0x03>;
+\t\t\t\t\tphandle = <{l11b_ph}>;
+\t\t\t\t}};
+
 \t\t\t\tldo12 {{
 \t\t\t\t\tregulator-name = "vreg_l12b";
 \t\t\t\t\tregulator-min-microvolt = <0x2d0b40>;
@@ -411,6 +421,14 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
 \t\t\t\t\tregulator-max-microvolt = <0x2dc6c0>;
 \t\t\t\t\tregulator-initial-mode = <0x03>;
 \t\t\t\t\tphandle = <{ph_l19b}>;
+\t\t\t\t}};
+
+\t\t\t\tldo22 {{
+\t\t\t\t\tregulator-name = "vreg_l22b";
+\t\t\t\t\tregulator-min-microvolt = <0x324b00>;
+\t\t\t\t\tregulator-max-microvolt = <0x324b00>;
+\t\t\t\t\tregulator-initial-mode = <0x03>;
+\t\t\t\t\tphandle = <{l22b_ph}>;
 \t\t\t\t}};
 \t\t\t}};
 
@@ -1206,6 +1224,122 @@ def patch_reboot_reason(dts: str) -> str:
     return replace_node_block(dts, r'^\t\treboot_reason \{$', rbm_new)
 
 
+def patch_touch(dts: str) -> str:
+    tlmm_ph = get_phandle(dts, r'^\t\tpinctrl@f100000 \{$')
+    smmu_ph = get_phandle(dts, r'^\t\tapps-smmu@15000000 \{$')
+    gcc_ph = get_phandle(dts, r'^\t\tclock-controller@100000 \{$')
+    clk_virt_ph = get_phandle(dts, r'^\t\tinterconnect@0 \{$')
+    mc_virt_ph = get_phandle(dts, r'^\t\tinterconnect@1 \{$')
+    cnoc_cfg_ph = get_phandle(dts, r'^\t\tinterconnect@1600000 \{$')
+    aggre2_noc_ph = get_phandle(dts, r'^\t\tinterconnect@1700000 \{$')
+    gem_noc_ph = get_phandle(dts, r'^\t\tinterconnect@24100000 \{$')
+    l11b_ph = get_phandle(dts, r'^\t\t\t\tldo11 \{$')
+    l22b_ph = get_phandle(dts, r'^\t\t\t\tldo22 \{$')
+    gpi0_ph = get_phandle(dts, r'^\t\tqcom,gpi-dma@a00000 \{$')
+    gpi0_irqs = get_direct_prop(dts, r'^\t\tqcom,gpi-dma@a00000 \{$', "interrupts")
+    qup0_ph = get_phandle(dts, r'^\t\tqcom,qupv3_0_geni_se@ac0000 \{$')
+
+    ph_spi0_dc, ph_spi0_cs, ph_ts_act = next_phandles(dts, 3)
+
+    # Insert after sde-te-suspend-state inside pinctrl@f100000
+    anchor_re = r'(\t\t\tsde-te-suspend-state \{\n[\s\S]*?\t\t\t\};)'
+    pinctrl_extra = f"""\\1
+
+\t\t\tqup-spi0-data-clk-state {{
+\t\t\t\tpins = "gpio0", "gpio1", "gpio2";
+\t\t\t\tfunction = "qup0_se0";
+\t\t\t\tdrive-strength = <0x06>;
+\t\t\t\tbias-disable;
+\t\t\t\tphandle = <{ph_spi0_dc}>;
+\t\t\t}};
+
+\t\t\tqup-spi0-cs-state {{
+\t\t\t\tpins = "gpio3";
+\t\t\t\tfunction = "qup0_se0";
+\t\t\t\tdrive-strength = <0x06>;
+\t\t\t\tbias-disable;
+\t\t\t\tphandle = <{ph_spi0_cs}>;
+\t\t\t}};
+
+\t\t\tts-active-state {{
+\t\t\t\tpins = "gpio19", "gpio20";
+\t\t\t\tfunction = "gpio";
+\t\t\t\tdrive-strength = <0x08>;
+\t\t\t\tbias-pull-up;
+\t\t\t\tphandle = <{ph_ts_act}>;
+\t\t\t}};"""
+    dts, n = re.subn(anchor_re, pinctrl_extra, dts, count=1, flags=re.M)
+    if n != 1:
+        raise SystemExit("failed to insert SPI0/touch pinctrl states under pinctrl@f100000")
+
+    gpi_new = f"""\t\tdma-controller@a00000 {{
+\t\t\tcompatible = "qcom,milos-gpi-dma", "qcom,sm6350-gpi-dma";
+\t\t\treg = <0x00a00000 0x00060000>;
+\t\t\tinterrupts = <{gpi0_irqs}>;
+\t\t\tdma-channels = <0x0c>;
+\t\t\tdma-channel-mask = <0x3e>;
+\t\t\t#dma-cells = <0x03>;
+\t\t\tiommus = <{smmu_ph} 0x576 0x00>;
+\t\t\tdma-coherent;
+\t\t\tstatus = "okay";
+\t\t\tphandle = <{gpi0_ph}>;
+\t\t}};"""
+    dts = replace_node_block(dts, r'^\t\tqcom,gpi-dma@a00000 \{$', gpi_new)
+
+    qup0_new = f"""\t\tgeniqup@ac0000 {{
+\t\t\tcompatible = "qcom,geni-se-qup";
+\t\t\treg = <0x00ac0000 0x00002000>;
+\t\t\tclocks = <{gcc_ph} 0x70 {gcc_ph} 0x71>;
+\t\t\tclock-names = "m-ahb", "s-ahb";
+\t\t\tinterconnects = <{clk_virt_ph} 0x00 0x07 {clk_virt_ph} 0x02 0x07>;
+\t\t\tinterconnect-names = "qup-core";
+\t\t\tiommus = <{smmu_ph} 0x563 0x00>;
+\t\t\tdma-coherent;
+\t\t\t#address-cells = <0x01>;
+\t\t\t#size-cells = <0x01>;
+\t\t\tranges;
+\t\t\tstatus = "okay";
+\t\t\tphandle = <{qup0_ph}>;
+
+\t\t\tspi@a80000 {{
+\t\t\t\tcompatible = "qcom,geni-spi";
+\t\t\t\treg = <0x00a80000 0x00004000>;
+\t\t\t\tinterrupts = <0x00 0x208 0x04>;
+\t\t\t\tclocks = <{gcc_ph} 0x50>;
+\t\t\t\tclock-names = "se";
+\t\t\t\tinterconnects = <{clk_virt_ph} 0x00 0x07 {clk_virt_ph} 0x02 0x07 {gem_noc_ph} 0x02 0x03 {cnoc_cfg_ph} 0x11 0x03 {aggre2_noc_ph} 0x02 0x07 {mc_virt_ph} 0x01 0x07>;
+\t\t\t\tinterconnect-names = "qup-core", "qup-config", "qup-memory";
+\t\t\t\tdmas = <{gpi0_ph} 0x00 0x00 0x01 {gpi0_ph} 0x01 0x00 0x01>;
+\t\t\t\tdma-names = "tx", "rx";
+\t\t\t\tpinctrl-0 = <{ph_spi0_dc} {ph_spi0_cs}>;
+\t\t\t\tpinctrl-names = "default";
+\t\t\t\t#address-cells = <0x01>;
+\t\t\t\t#size-cells = <0x00>;
+\t\t\t\tstatus = "okay";
+
+\t\t\t\ttouchscreen@0 {{
+\t\t\t\t\tcompatible = "focaltech,fts_ts";
+\t\t\t\t\treg = <0x00>;
+\t\t\t\t\tspi-max-frequency = <0xb71b00>;
+\t\t\t\t\tinterrupt-parent = <{tlmm_ph}>;
+\t\t\t\t\tinterrupts = <0x13 0x02>;
+\t\t\t\t\treset-gpios = <{tlmm_ph} 0x14 0x01>;
+\t\t\t\t\tpinctrl-0 = <{ph_ts_act}>;
+\t\t\t\t\tpinctrl-names = "default";
+\t\t\t\t\tvci-supply = <{l22b_ph}>;
+\t\t\t\t\tvddio-supply = <{l11b_ph}>;
+\t\t\t\t\ttouchscreen-size-x = <0x438>;
+\t\t\t\t\ttouchscreen-size-y = <0x958>;
+\t\t\t\t\tfocaltech,max-touch-number = <0x0a>;
+\t\t\t\t}};
+\t\t\t}};
+\t\t}};"""
+    dts = replace_node_block(dts, r'^\t\tqcom,qupv3_0_geni_se@ac0000 \{$', qup0_new)
+    dts = dts.replace('"/soc/qcom,qupv3_0_geni_se@ac0000/spi@a80000"', '"/soc/geniqup@ac0000/spi@a80000"')
+    dts = dts.replace('"/soc/qcom,qupv3_0_geni_se@ac0000"', '"/soc/geniqup@ac0000"')
+    return dts
+
+
 def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.Path, out_dtb: pathlib.Path | None) -> None:
     raw = stock_vboot_path.read_bytes()
     stock = lzma.decompress(raw) if stock_vboot_path.suffix == ".xz" else raw
@@ -1249,6 +1383,7 @@ def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.P
         dts = patch_wpss_wlan(dts)
         dts = patch_gpu(dts)
         dts = patch_reboot_reason(dts)
+        dts = patch_touch(dts)
 
         patched_dts.write_text(dts)
         subprocess.check_call(["dtc", "-q", "-@", "-I", "dts", "-O", "dtb", "-o", str(patched_dtb), str(patched_dts)])

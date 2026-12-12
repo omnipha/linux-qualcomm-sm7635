@@ -70,8 +70,8 @@
  * (0x325aa0 uV) instead of the 3.2 V inherited from asteroids.
  */
 &vreg_l22b {
-	regulator-min-microvolt = <3300000>;
-	regulator-max-microvolt = <3300000>;
+	regulator-min-microvolt = <3296000>;
+	regulator-max-microvolt = <3296000>;
 };
 
 / {
@@ -129,6 +129,13 @@
 		function = "mdp_vsync";
 		drive-strength = <2>;
 		bias-pull-down;
+	};
+
+	ts_active: ts-active-state {
+		pins = "gpio19", "gpio20";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-pull-up;
 	};
 };
 
@@ -253,4 +260,32 @@
 
 &gpu_zap {
 	firmware-name = "qcom/gen80300_zap.mbn";
+};
+
+&qupv3_id_0 {
+	status = "okay";
+};
+
+&spi0 {
+	status = "okay";
+
+	touchscreen@0 {
+		compatible = "focaltech,fts_ts";
+		reg = <0>;
+		spi-max-frequency = <12000000>;
+
+		interrupt-parent = <&tlmm>;
+		interrupts = <19 IRQ_TYPE_EDGE_FALLING>;
+		reset-gpios = <&tlmm 20 GPIO_ACTIVE_LOW>;
+
+		pinctrl-0 = <&ts_active>;
+		pinctrl-names = "default";
+
+		vci-supply = <&vreg_l22b>;
+		vddio-supply = <&vreg_l11b>;
+
+		touchscreen-size-x = <1080>;
+		touchscreen-size-y = <2392>;
+		focaltech,max-touch-number = <10>;
+	};
 };

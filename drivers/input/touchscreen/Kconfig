@@ -1414,4 +1414,16 @@ config TOUCHSCREEN_HIMAX_HX83112B
 	  To compile this driver as a module, choose M here: the
 	  module will be called himax_hx83112b.
 
+config TOUCHSCREEN_FOCALTECH_FTS
+	tristate "FocalTech FTS SPI touchscreen driver"
+	depends on SPI_MASTER
+	help
+	  Say Y here if you have a FocalTech FTS series SPI touchscreen
+	  controller (such as FT5662).
+
+	  If unsure, say N.
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called focaltech_fts_spi.
+
 endif
