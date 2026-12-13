@@ -2244,7 +2244,8 @@ def patch_camera(dts: str) -> str:
 \t\t\t\t\tport {{
 
 \t\t\t\t\t\tendpoint {{
-\t\t\t\t\t\t\tdata-lanes = <0x01 0x02 0x03 0x04>;
+\t\t\t\t\t\t\tbus-type = <0x01>;
+\t\t\t\t\t\t\tdata-lanes = <0x01 0x02 0x03>;
 \t\t\t\t\t\t\tlink-frequencies = /bits/ 64 <0x48ab8400>;
 \t\t\t\t\t\t\tremote-endpoint = <{ph_csiphy0_ep}>;
 \t\t\t\t\t\t\tphandle = <{ph_gnj_ep}>;
@@ -2402,8 +2403,8 @@ def patch_camera(dts: str) -> str:
 \t\t\t\t\treg = <0x00>;
 
 \t\t\t\t\tendpoint {{
-\t\t\t\t\t\tclock-lanes = <0x07>;
-\t\t\t\t\t\tdata-lanes = <0x00 0x01 0x02 0x03>;
+\t\t\t\t\t\tbus-type = <0x01>;
+\t\t\t\t\t\tdata-lanes = <0x00 0x01 0x02>;
 \t\t\t\t\t\tremote-endpoint = <{ph_gnj_ep}>;
 \t\t\t\t\t\tphandle = <{ph_csiphy0_ep}>;
 \t\t\t\t\t}};
