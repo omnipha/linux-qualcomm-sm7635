@@ -3051,14 +3051,14 @@ def patch_lpass_audio(dts: str) -> str:
 \t\t\tqcom,din-ports = <0x04>;
 \t\t\tqcom,dout-ports = <0x00>;
 \t\t\tqcom,ports-sinterval-low = /bits/ 8 <0x01 0x01 0x03 0x03>;
-\t\t\tqcom,ports-offset1 = /bits/ 8 <0x00 0x01 0x00 0x02>;
+\t\t\tqcom,ports-offset1 = /bits/ 8 <0x01 0x01 0x00 0x01>;
 \t\t\tqcom,ports-offset2 = /bits/ 8 <0x00 0x00 0x00 0x00>;
 \t\t\tqcom,ports-hstart = /bits/ 8 <0xff 0xff 0xff 0xff>;
 \t\t\tqcom,ports-hstop = /bits/ 8 <0xff 0xff 0xff 0xff>;
 \t\t\tqcom,ports-word-length = /bits/ 8 <0xff 0xff 0xff 0xff>;
 \t\t\tqcom,ports-block-pack-mode = /bits/ 8 <0xff 0xff 0xff 0xff>;
 \t\t\tqcom,ports-block-group-count = /bits/ 8 <0xff 0xff 0xff 0xff>;
-\t\t\tqcom,ports-lane-control = /bits/ 8 <0x00 0x00 0x01 0x01>;
+\t\t\tqcom,ports-lane-control = /bits/ 8 <0x00 0x01 0x01 0x00>;
 \t\t\t#address-cells = <0x02>;
 \t\t\t#size-cells = <0x00>;
 \t\t\t#sound-dai-cells = <0x01>;
@@ -3068,8 +3068,8 @@ def patch_lpass_audio(dts: str) -> str:
 \t\t\tcodec@0,3 {{
 \t\t\t\tcompatible = "sdw20217011000";
 \t\t\t\treg = <0x00 0x03>;
-\t\t\t\tqcom,tx-port-mapping = <0x02 0x01 0x03 0x04>;
-\t\t\t\tqcom,tx-channel-mapping = /bits/ 8 <0x01 0x01 0x02 0x01 0x02 0x03 0x03 0x04 0x01 0x02 0x03 0x04>;
+\t\t\t\tqcom,tx-port-mapping = <0x01 0x02 0x03 0x02 0x03>;
+\t\t\t\tqcom,tx-channel-mapping = /bits/ 8 <0x01 0x01 0x01 0x01 0x02 0x03 0x03 0x04 0x01 0x02>;
 \t\t\t\tphandle = <{ph_wcd_tx}>;
 \t\t\t}};
 \t\t}};"""
@@ -3078,16 +3078,15 @@ def patch_lpass_audio(dts: str) -> str:
     dts = dts[:s_start] + lpass_soc_nodes + "\n\n" + dts[s_start:]
 
     wcd_node = f"""\taudio-codec {{
-\t\tcompatible = "qcom,wcd9370-codec";
+\t\tcompatible = "qcom,wcd9378-codec";
 \t\treset-gpios = <{tlmm_ph} 0xa2 0x01>;
 \t\tvdd-buck-supply = <{l8b_ph}>;
 \t\tvdd-rxtx-supply = <{l7b_ph}>;
-\t\tvdd-px-supply = <{l7b_ph}>;
+\t\tvdd-io-supply = <{l7b_ph}>;
 \t\tvdd-mic-bias-supply = <{bob_ph}>;
 \t\tqcom,micbias1-microvolt = <0x29f630>;
 \t\tqcom,micbias2-microvolt = <0x2932e0>;
 \t\tqcom,micbias3-microvolt = <0x29f630>;
-\t\tqcom,micbias4-microvolt = <0x29f630>;
 \t\tqcom,rx-device = <{ph_wcd_rx}>;
 \t\tqcom,tx-device = <{ph_wcd_tx}>;
 \t\t#sound-dai-cells = <0x01>;
@@ -3103,15 +3102,12 @@ def patch_lpass_audio(dts: str) -> str:
 
     snd_start, snd_end = find_node_block(dts, r'^\tsound \{$')
     snd_blk = dts[snd_start:snd_end]
-    routing_prop = """\t\taudio-routing = "IN1_HPHL", "HPHL_OUT",
-\t\t\t\t"IN2_HPHR", "HPHR_OUT",
-\t\t\t\t"IN3_AUX", "AUX_OUT",
-\t\t\t\t"AMIC1", "MIC BIAS1",
+    routing_prop = """\t\taudio-routing = "AMIC1", "MIC BIAS1",
 \t\t\t\t"AMIC2", "MIC BIAS2",
 \t\t\t\t"AMIC3", "MIC BIAS3",
-\t\t\t\t"TX SWR_INPUT0", "ADC2_OUTPUT",
-\t\t\t\t"TX SWR_INPUT4", "ADC1_OUTPUT",
-\t\t\t\t"TX SWR_INPUT5", "ADC3_OUTPUT";"""
+\t\t\t\t"TX SWR_INPUT0", "ADC1_OUTPUT",
+\t\t\t\t"TX SWR_INPUT4", "ADC2_OUTPUT",
+\t\t\t\t"TX SWR_INPUT8", "ADC3_OUTPUT";"""
     snd_blk, n_pinctrl = re.subn(
         r'^(\t{2}pinctrl-names = "default";)$',
         r'\1\n' + routing_prop,
