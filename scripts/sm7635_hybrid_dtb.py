@@ -1851,13 +1851,18 @@ def patch_camera(dts: str) -> str:
         ph_i2c7_pins,
         ph_cci1_1_act,
         ph_cci1_1_slp,
+        ph_mclk1_pins,
         ph_mclk3_pins,
+        ph_wl_ldo2,
         ph_wl_ldo4,
+        ph_wl_ldo7,
         ph_wl_ldo2_j,
         ph_wl_ldo4_j,
+        ph_front_ep,
         ph_imx355_ep,
+        ph_csiphy1_ep,
         ph_csiphy3_ep,
-    ) = next_phandles(dts, 9)
+    ) = next_phandles(dts, 14)
 
     cam_pins = f"""\t\t\tqup-i2c7-default-state {{
 \t\t\t\tphandle = <{ph_i2c7_pins}>;
@@ -1907,6 +1912,21 @@ def patch_camera(dts: str) -> str:
 \t\t\t\t\tfunction = "cci_i2c_scl";
 \t\t\t\t\tdrive-strength = <0x02>;
 \t\t\t\t\tbias-pull-down;
+\t\t\t\t}};
+\t\t\t}};
+
+\t\t\tcam-mclk1-default-state {{
+\t\t\t\tphandle = <{ph_mclk1_pins}>;
+
+\t\t\t\tmux {{
+\t\t\t\t\tpins = "gpio84";
+\t\t\t\t\tfunction = "cam_mclk";
+\t\t\t\t}};
+
+\t\t\t\tconfig {{
+\t\t\t\t\tpins = "gpio84";
+\t\t\t\t\tdrive-strength = <0x02>;
+\t\t\t\t\tbias-disable;
 \t\t\t\t}};
 \t\t\t}};
 
@@ -1981,8 +2001,9 @@ def patch_camera(dts: str) -> str:
 
 \t\t\t\t\t\tWL_LDO2 {{
 \t\t\t\t\t\t\tregulator-name = "WL_LDO2";
-\t\t\t\t\t\t\tregulator-min-microvolt = <0xf4240>;
-\t\t\t\t\t\t\tregulator-max-microvolt = <0x1f4000>;
+\t\t\t\t\t\t\tregulator-min-microvolt = <0x101d00>;
+\t\t\t\t\t\t\tregulator-max-microvolt = <0x101d00>;
+\t\t\t\t\t\t\tphandle = <{ph_wl_ldo2}>;
 \t\t\t\t\t\t}};
 
 \t\t\t\t\t\tWL_LDO3 {{
@@ -2012,8 +2033,9 @@ def patch_camera(dts: str) -> str:
 
 \t\t\t\t\t\tWL_LDO7 {{
 \t\t\t\t\t\t\tregulator-name = "WL_LDO7";
-\t\t\t\t\t\t\tregulator-min-microvolt = <0x16e360>;
-\t\t\t\t\t\t\tregulator-max-microvolt = <0x2f4d60>;
+\t\t\t\t\t\t\tregulator-min-microvolt = <0x2ac920>;
+\t\t\t\t\t\t\tregulator-max-microvolt = <0x2ac920>;
+\t\t\t\t\t\t\tphandle = <{ph_wl_ldo7}>;
 \t\t\t\t\t\t}};
 \t\t\t\t\t}};
 \t\t\t\t}};
@@ -2103,6 +2125,32 @@ def patch_camera(dts: str) -> str:
 \t\t\t\t#address-cells = <0x01>;
 \t\t\t\t#size-cells = <0x00>;
 
+\t\t\t\tcamera@10 {{
+\t\t\t\t\tcompatible = "samsung,s5kjn1";
+\t\t\t\t\treg = <0x10>;
+\t\t\t\t\tclocks = <{camcc_ph} 0x38>;
+\t\t\t\t\tassigned-clocks = <{camcc_ph} 0x38>;
+\t\t\t\t\tassigned-clock-rates = <0x016e3600>;
+\t\t\t\t\tpinctrl-0 = <{ph_mclk1_pins}>;
+\t\t\t\t\tpinctrl-names = "default";
+\t\t\t\t\treset-gpios = <{tlmm_ph} 0x29 0x01>;
+\t\t\t\t\tvdda-supply = <{ph_wl_ldo7}>;
+\t\t\t\t\tvddd-supply = <{ph_wl_ldo2}>;
+\t\t\t\t\tvddio-supply = <{ph_wl_ldo4}>;
+\t\t\t\t\torientation = <0x00>;
+\t\t\t\t\trotation = <0x10e>;
+
+\t\t\t\t\tport {{
+
+\t\t\t\t\t\tendpoint {{
+\t\t\t\t\t\t\tdata-lanes = <0x01 0x02 0x03 0x04>;
+\t\t\t\t\t\t\tlink-frequencies = /bits/ 64 <0x29b92700>;
+\t\t\t\t\t\t\tremote-endpoint = <{ph_csiphy1_ep}>;
+\t\t\t\t\t\t\tphandle = <{ph_front_ep}>;
+\t\t\t\t\t\t}};
+\t\t\t\t\t}};
+\t\t\t\t}};
+
 \t\t\t\tcamera@1a {{
 \t\t\t\t\tcompatible = "sony,imx355";
 \t\t\t\t\treg = <0x1a>;
@@ -2190,6 +2238,17 @@ def patch_camera(dts: str) -> str:
 \t\t\tports {{
 \t\t\t\t#address-cells = <0x01>;
 \t\t\t\t#size-cells = <0x00>;
+
+\t\t\t\tport@1 {{
+\t\t\t\t\treg = <0x01>;
+
+\t\t\t\t\tendpoint {{
+\t\t\t\t\t\tclock-lanes = <0x07>;
+\t\t\t\t\t\tdata-lanes = <0x00 0x01 0x02 0x03>;
+\t\t\t\t\t\tremote-endpoint = <{ph_front_ep}>;
+\t\t\t\t\t\tphandle = <{ph_csiphy1_ep}>;
+\t\t\t\t\t}};
+\t\t\t\t}};
 
 \t\t\t\tport@3 {{
 \t\t\t\t\treg = <0x03>;
