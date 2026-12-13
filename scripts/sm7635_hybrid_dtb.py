@@ -3576,6 +3576,49 @@ def patch_lpass_audio(dts: str) -> str:
     return dts
 
 
+def patch_bwmon(dts: str) -> str:
+    """Adapt stock qcom,bwmon-ddr@24091000 for mainline icc-bwmon (#42)."""
+    bwmon_ph = get_phandle(dts, r'^\t{2}qcom,bwmon-ddr@24091000 \{$')
+    mc_virt_ph = get_phandle(dts, r'^\t{2}interconnect@1 \{$')
+    (opp_ph,) = next_phandles(dts, 1)
+
+    # Stock ddr-freq-table (kHz) x ebi buswidth=4: 547..3196 MHz per-channel peak BW (kB/s)
+    opps_kbps = [
+        2188000,   # 547.0 MHz
+        3072000,   # 768.0 MHz
+        4068000,   # 1017.0 MHz
+        5414400,   # 1353.6 MHz
+        6220000,   # 1555.0 MHz
+        6832000,   # 1708.0 MHz
+        8368000,   # 2092.0 MHz
+        10944000,  # 2736.0 MHz
+        12784000,  # 3196.0 MHz
+    ]
+    opp_nodes = "\n\n".join(
+        f"\t\t\t\topp-{i} {{\n\t\t\t\t\topp-peak-kBps = <0x{bw:x}>;\n\t\t\t\t}};"
+        for i, bw in enumerate(opps_kbps)
+    )
+
+    bwmon_new = f"""\t\tpmu@24091000 {{
+\t\t\tcompatible = "qcom,milos-llcc-bwmon", "qcom,sc7280-llcc-bwmon";
+\t\t\treg = <0x24091000 0x1000>;
+\t\t\tinterrupts = <0x00 0x51 0x04>;
+\t\t\tinterconnects = <{mc_virt_ph} 0x00 0x03 {mc_virt_ph} 0x01 0x03>;
+\t\t\toperating-points-v2 = <{opp_ph}>;
+\t\t\tphandle = <{bwmon_ph}>;
+
+\t\t\topp-table {{
+\t\t\t\tcompatible = "operating-points-v2";
+\t\t\t\tphandle = <{opp_ph}>;
+
+{opp_nodes}
+\t\t\t}};
+\t\t}};"""
+    dts = replace_node_block(dts, r'^\t{2}qcom,bwmon-ddr@24091000 \{$', bwmon_new)
+    dts = dts.replace('"/soc/qcom,bwmon-ddr@24091000"', '"/soc/pmu@24091000"')
+    return dts
+
+
 def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.Path, out_dtb: pathlib.Path | None) -> None:
     raw = stock_vboot_path.read_bytes()
     stock = lzma.decompress(raw) if stock_vboot_path.suffix == ".xz" else raw
@@ -3639,6 +3682,7 @@ def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.P
         dts = patch_usb_typec(dts)
         dts = patch_trng(dts)
         dts = patch_lpass_audio(dts)
+        dts = patch_bwmon(dts)
 
         patched_dts.write_text(dts)
         subprocess.check_call(["dtc", "-q", "-@", "-I", "dts", "-O", "dtb", "-o", str(patched_dtb), str(patched_dts)])
