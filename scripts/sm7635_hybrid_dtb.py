@@ -3098,6 +3098,83 @@ def patch_lpass_audio(dts: str) -> str:
     if n != 1:
         raise SystemExit("failed to insert root audio-codec node")
 
+    q6apm_ph = get_phandle(dts, r'^\t{5}service@1 \{$')
+    q6apmbedai_ph = get_phandle(dts, r'^\t{6}bedais \{$')
+
+    snd_start, snd_end = find_node_block(dts, r'^\tsound \{$')
+    snd_blk = dts[snd_start:snd_end]
+    routing_prop = """\t\taudio-routing = "IN1_HPHL", "HPHL_OUT",
+\t\t\t\t"IN2_HPHR", "HPHR_OUT",
+\t\t\t\t"IN3_AUX", "AUX_OUT",
+\t\t\t\t"AMIC1", "MIC BIAS1",
+\t\t\t\t"AMIC2", "MIC BIAS2",
+\t\t\t\t"AMIC3", "MIC BIAS3",
+\t\t\t\t"TX SWR_INPUT0", "ADC1_OUTPUT",
+\t\t\t\t"TX SWR_INPUT1", "ADC2_OUTPUT",
+\t\t\t\t"TX SWR_INPUT2", "ADC3_OUTPUT";"""
+    snd_blk, n_pinctrl = re.subn(
+        r'^(\t{2}pinctrl-names = "default";)$',
+        r'\1\n' + routing_prop,
+        snd_blk,
+        count=1,
+        flags=re.M,
+    )
+    if n_pinctrl != 1:
+        raise SystemExit("failed to insert audio-routing into /sound")
+
+    wcd_dai_links = f"""
+\t\twcd-playback-dai-link {{
+\t\t\tlink-name = "WCD Playback";
+
+\t\t\tcpu {{
+\t\t\t\tsound-dai = <{q6apmbedai_ph} 0x71>;
+\t\t\t}};
+
+\t\t\tplatform {{
+\t\t\t\tsound-dai = <{q6apm_ph}>;
+\t\t\t}};
+
+\t\t\tcodec {{
+\t\t\t\tsound-dai = <{ph_wcd} 0x00 {ph_swr1} 0x00 {ph_rxmacro} 0x00>;
+\t\t\t}};
+\t\t}};
+
+\t\twcd-capture-dai-link {{
+\t\t\tlink-name = "WCD Capture";
+
+\t\t\tcpu {{
+\t\t\t\tsound-dai = <{q6apmbedai_ph} 0x78>;
+\t\t\t}};
+
+\t\t\tplatform {{
+\t\t\t\tsound-dai = <{q6apm_ph}>;
+\t\t\t}};
+
+\t\t\tcodec {{
+\t\t\t\tsound-dai = <{ph_wcd} 0x01 {ph_swr2} 0x00 {ph_txmacro} 0x00>;
+\t\t\t}};
+\t\t}};
+
+\t\tva-dai-link {{
+\t\t\tlink-name = "VA Capture";
+
+\t\t\tcpu {{
+\t\t\t\tsound-dai = <{q6apmbedai_ph} 0x6e>;
+\t\t\t}};
+
+\t\t\tplatform {{
+\t\t\t\tsound-dai = <{q6apm_ph}>;
+\t\t\t}};
+
+\t\t\tcodec {{
+\t\t\t\tsound-dai = <{ph_vamacro} 0x00>;
+\t\t\t}};
+\t\t}};"""
+    if not snd_blk.endswith("\n\t};"):
+        raise SystemExit("unexpected /sound closing brace")
+    snd_blk = snd_blk[:-len("\n\t};")] + "\n" + wcd_dai_links + "\n\t};"
+    dts = dts[:snd_start] + snd_blk + dts[snd_end:]
+
     dts = dts.replace('"/soc/spf_core_platform/lpass-cdc/va-macro@33F0000/va_swr_master"', '"/soc/soundwire@33b0000"')
     dts = dts.replace('"/soc/spf_core_platform/lpass-cdc/va-macro@33F0000"', '"/soc/codec@33f0000"')
     dts = dts.replace('"/soc/spf_core_platform/lpass-cdc/rx-macro@3200000/rx_swr_master"', '"/soc/soundwire@3210000"')
