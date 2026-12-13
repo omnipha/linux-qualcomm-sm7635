@@ -53,14 +53,70 @@ static const struct regmap_config wl28681_regmap_config = {
 	.cache_type = REGCACHE_NONE,
 };
 
+static int wl28681_ldo_set_voltage_sel(struct regulator_dev *rdev,
+				       unsigned int selector)
+{
+	int ret;
+
+	mutex_lock(&wl28681_init_lock);
+	ret = regulator_set_voltage_sel_regmap(rdev, selector);
+	mutex_unlock(&wl28681_init_lock);
+
+	return ret;
+}
+
+static int wl28681_ldo_get_voltage_sel(struct regulator_dev *rdev)
+{
+	int ret;
+
+	mutex_lock(&wl28681_init_lock);
+	ret = regulator_get_voltage_sel_regmap(rdev);
+	mutex_unlock(&wl28681_init_lock);
+
+	return ret;
+}
+
+static int wl28681_ldo_enable(struct regulator_dev *rdev)
+{
+	int ret;
+
+	mutex_lock(&wl28681_init_lock);
+	ret = regulator_enable_regmap(rdev);
+	mutex_unlock(&wl28681_init_lock);
+
+	return ret;
+}
+
+static int wl28681_ldo_disable(struct regulator_dev *rdev)
+{
+	int ret;
+
+	mutex_lock(&wl28681_init_lock);
+	ret = regulator_disable_regmap(rdev);
+	mutex_unlock(&wl28681_init_lock);
+
+	return ret;
+}
+
+static int wl28681_ldo_is_enabled(struct regulator_dev *rdev)
+{
+	int ret;
+
+	mutex_lock(&wl28681_init_lock);
+	ret = regulator_is_enabled_regmap(rdev);
+	mutex_unlock(&wl28681_init_lock);
+
+	return ret;
+}
+
 static const struct regulator_ops wl28681_ldo_ops = {
 	.list_voltage = regulator_list_voltage_linear,
 	.map_voltage = regulator_map_voltage_linear,
-	.set_voltage_sel = regulator_set_voltage_sel_regmap,
-	.get_voltage_sel = regulator_get_voltage_sel_regmap,
-	.enable = regulator_enable_regmap,
-	.disable = regulator_disable_regmap,
-	.is_enabled = regulator_is_enabled_regmap,
+	.set_voltage_sel = wl28681_ldo_set_voltage_sel,
+	.get_voltage_sel = wl28681_ldo_get_voltage_sel,
+	.enable = wl28681_ldo_enable,
+	.disable = wl28681_ldo_disable,
+	.is_enabled = wl28681_ldo_is_enabled,
 };
 
 static void wl28681_pulse_reset(struct gpio_desc *gpio)
@@ -91,11 +147,22 @@ static int wl28681_enable_vin_supplies(struct device *dev)
 
 static int wl28681_remap_secondary(struct wl28681 *wl)
 {
+	unsigned int save_vout[WL28681_NUM_LDOS] = {};
+	unsigned int save_en = 0;
+	bool saved = true;
 	u16 orig_addr = wl->client->addr;
-	int ret;
+	int i, ret;
 
 	if (!default_wl28681)
 		return -EPROBE_DEFER;
+
+	if (regmap_read(default_wl28681->regmap, WL28681_REG_LDO_EN, &save_en))
+		saved = false;
+	for (i = 0; saved && i < WL28681_NUM_LDOS; i++) {
+		if (regmap_read(default_wl28681->regmap,
+				WL28681_REG_LDO1_VOUT + i, &save_vout[i]))
+			saved = false;
+	}
 
 	/* Hold primary PMIC in reset while secondary powers up at 0x35 */
 	gpiod_set_value_cansleep(default_wl28681->reset_gpio, 1);
@@ -107,6 +174,16 @@ static int wl28681_remap_secondary(struct wl28681 *wl)
 
 	gpiod_set_value_cansleep(default_wl28681->reset_gpio, 0);
 	usleep_range(10000, 11000);
+
+	if (saved) {
+		for (i = 0; i < WL28681_NUM_LDOS; i++)
+			regmap_write(default_wl28681->regmap,
+				     WL28681_REG_LDO1_VOUT + i, save_vout[i]);
+		regmap_write(default_wl28681->regmap, WL28681_REG_LDO_EN, save_en);
+		regmap_write(default_wl28681->regmap, WL28681_REG_INT1, 0x00);
+		regmap_write(default_wl28681->regmap, WL28681_REG_INT2, 0x00);
+		regmap_write(default_wl28681->regmap, WL28681_REG_INT3, 0x00);
+	}
 
 	if (ret)
 		dev_err(wl->dev, "failed to remap secondary wl28681 to 0x%02x: %d\n",
