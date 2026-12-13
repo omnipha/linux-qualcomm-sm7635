@@ -1882,7 +1882,9 @@ def patch_camera(dts: str) -> str:
         ph_csiphy1_ep,
         ph_csiphy2_ep,
         ph_csiphy3_ep,
-    ) = next_phandles(dts, 33)
+        ph_vcm_wide,
+        ph_vcm_tele,
+    ) = next_phandles(dts, 35)
 
     cam_pins = f"""\t\t\tqup-i2c7-default-state {{
 \t\t\t\tphandle = <{ph_i2c7_pins}>;
@@ -2175,6 +2177,7 @@ def patch_camera(dts: str) -> str:
 \t\t\t\t\t\t\tregulator-name = "WL_LDO4";
 \t\t\t\t\t\t\tregulator-min-microvolt = <0x1b86e0>;
 \t\t\t\t\t\t\tregulator-max-microvolt = <0x1b86e0>;
+\t\t\t\t\t\t\tregulator-always-on;
 \t\t\t\t\t\t\tphandle = <{ph_wl_ldo4}>;
 \t\t\t\t\t\t}};
 
@@ -2182,7 +2185,6 @@ def patch_camera(dts: str) -> str:
 \t\t\t\t\t\t\tregulator-name = "WL_LDO5";
 \t\t\t\t\t\t\tregulator-min-microvolt = <0x2f4d60>;
 \t\t\t\t\t\t\tregulator-max-microvolt = <0x2f4d60>;
-\t\t\t\t\t\t\tregulator-always-on;
 \t\t\t\t\t\t\tphandle = <{ph_wl_ldo5}>;
 \t\t\t\t\t\t}};
 
@@ -2246,7 +2248,6 @@ def patch_camera(dts: str) -> str:
 \t\t\t\t\t\t\tregulator-name = "WL_LDO5_j";
 \t\t\t\t\t\t\tregulator-min-microvolt = <0x2ac920>;
 \t\t\t\t\t\t\tregulator-max-microvolt = <0x2ac920>;
-\t\t\t\t\t\t\tregulator-always-on;
 \t\t\t\t\t\t\tphandle = <{ph_wl_ldo5_j}>;
 \t\t\t\t\t\t}};
 
@@ -2304,6 +2305,7 @@ def patch_camera(dts: str) -> str:
 \t\t\t\t\tvdda-supply = <{ph_wl_ldo3}>;
 \t\t\t\t\tvddd-supply = <{ph_wl_ldo1}>;
 \t\t\t\t\tvddio-supply = <{ph_wl_ldo4}>;
+\t\t\t\t\tlens-focus = <{ph_vcm_wide}>;
 \t\t\t\t\torientation = <0x01>;
 \t\t\t\t\trotation = <0x5a>;
 
@@ -2326,6 +2328,14 @@ def patch_camera(dts: str) -> str:
 \t\t\t\t\tread-only;
 \t\t\t\t\tvcc-supply = <{ph_wl_ldo4}>;
 \t\t\t\t\tlabel = "cam-eeprom-wide";
+\t\t\t\t}};
+
+\t\t\t\tvcm@c {{
+\t\t\t\t\tcompatible = "awinic,aw86016";
+\t\t\t\t\treg = <0x0c>;
+\t\t\t\t\tvdd-supply = <{ph_wl_ldo5}>;
+\t\t\t\t\tvio-supply = <{ph_wl_ldo4}>;
+\t\t\t\t\tphandle = <{ph_vcm_wide}>;
 \t\t\t\t}};
 \t\t\t}};
 
@@ -2407,6 +2417,7 @@ def patch_camera(dts: str) -> str:
 \t\t\t\t\tavdd-supply = <{ph_wl_ldo3_j}>;
 \t\t\t\t\tdvdd-supply = <{ph_wl_ldo1_j}>;
 \t\t\t\t\tdovdd-supply = <{ph_wl_ldo4}>;
+\t\t\t\t\tlens-focus = <{ph_vcm_tele}>;
 \t\t\t\t\torientation = <0x01>;
 \t\t\t\t\trotation = <0x5a>;
 
@@ -2429,6 +2440,14 @@ def patch_camera(dts: str) -> str:
 \t\t\t\t\tread-only;
 \t\t\t\t\tvcc-supply = <{ph_wl_ldo4}>;
 \t\t\t\t\tlabel = "cam-eeprom-tele";
+\t\t\t\t}};
+
+\t\t\t\tvcm@74 {{
+\t\t\t\t\tcompatible = "asahi-kasei,ak7316";
+\t\t\t\t\treg = <0x74>;
+\t\t\t\t\tvdd-supply = <{ph_wl_ldo5_j}>;
+\t\t\t\t\tvio-supply = <{ph_wl_ldo4}>;
+\t\t\t\t\tphandle = <{ph_vcm_tele}>;
 \t\t\t\t}};
 \t\t\t}};
 
