@@ -179,6 +179,7 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
     # Extract existing clock/regulator/reset/interrupt phandles before mutating nodes
     xo_board_ph = get_phandle(dts, r'^\t\t\txo_board \{$')
     pdc_ph = get_phandle(dts, r'^\t\tinterrupt-controller@b220000 \{$')
+    cluster_pd_ph = get_phandle(dts, r'^\t\t\tcluster-pd \{$')
     rsc_ph = get_phandle(dts, r'^\t\trsc@17a00000 \{$')
     bcm_ph = get_phandle(dts, r'^\t\t\t\tbcm_voter \{$')
     rpmhcc_ph = get_phandle(dts, r'^\t\t\t\tclock-controller \{$')
@@ -247,13 +248,14 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
     if n != 1:
         raise SystemExit("failed to insert regulator-vph-pwr")
 
-    # Mainline apps_rsc (flat 8-cell qcom,tcs-config, no cluster-pd dependency)
+    # Mainline apps_rsc (flat 8-cell qcom,tcs-config, attached to cluster-pd)
     rsc_new = f"""\t\trsc@17a00000 {{
 \t\t\tlabel = "apps_rsc";
 \t\t\tcompatible = "qcom,rpmh-rsc";
 \t\t\treg = <0x17a00000 0x10000 0x17a10000 0x10000 0x17a20000 0x10000>;
 \t\t\treg-names = "drv-0", "drv-1", "drv-2";
 \t\t\tinterrupts = <0x00 0x03 0x04 0x00 0x04 0x04 0x00 0x05 0x04>;
+\t\t\tpower-domains = <{cluster_pd_ph}>;
 \t\t\tqcom,drv-id = <0x02>;
 \t\t\tqcom,tcs-offset = <0xd00>;
 \t\t\tqcom,tcs-config = <0x02 0x03 0x00 0x02 0x01 0x02 0x03 0x00>;
@@ -489,6 +491,7 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
 \t\t\t}};
 \t\t}};"""
     dts = replace_node_block(dts, r'^\t\trsc@17a00000 \{$', rsc_new)
+    dts = replace_node_block(dts, r'^\t\tcluster-device \{$', "")
 
     # Mainline qcom,milos-gcc
     gcc_new = f"""\t\tclock-controller@100000 {{
