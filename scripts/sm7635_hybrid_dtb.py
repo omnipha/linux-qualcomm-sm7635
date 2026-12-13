@@ -3050,8 +3050,8 @@ def patch_lpass_audio(dts: str) -> str:
 \t\t\tpinctrl-names = "default";
 \t\t\tqcom,din-ports = <0x04>;
 \t\t\tqcom,dout-ports = <0x00>;
-\t\t\tqcom,ports-sinterval-low = /bits/ 8 <0x03 0x03 0x03 0x03>;
-\t\t\tqcom,ports-offset1 = /bits/ 8 <0x02 0x02 0x00 0x02>;
+\t\t\tqcom,ports-sinterval-low = /bits/ 8 <0x01 0x01 0x03 0x03>;
+\t\t\tqcom,ports-offset1 = /bits/ 8 <0x00 0x01 0x00 0x02>;
 \t\t\tqcom,ports-offset2 = /bits/ 8 <0x00 0x00 0x00 0x00>;
 \t\t\tqcom,ports-hstart = /bits/ 8 <0xff 0xff 0xff 0xff>;
 \t\t\tqcom,ports-hstop = /bits/ 8 <0xff 0xff 0xff 0xff>;
@@ -3068,7 +3068,7 @@ def patch_lpass_audio(dts: str) -> str:
 \t\t\tcodec@0,3 {{
 \t\t\t\tcompatible = "sdw20217011000";
 \t\t\t\treg = <0x00 0x03>;
-\t\t\t\tqcom,tx-port-mapping = <0x01 0x01 0x02 0x03>;
+\t\t\t\tqcom,tx-port-mapping = <0x02 0x01 0x03 0x04>;
 \t\t\t\tqcom,tx-channel-mapping = /bits/ 8 <0x01 0x01 0x02 0x01 0x02 0x03 0x03 0x04 0x01 0x02 0x03 0x04>;
 \t\t\t\tphandle = <{ph_wcd_tx}>;
 \t\t\t}};
@@ -3109,9 +3109,9 @@ def patch_lpass_audio(dts: str) -> str:
 \t\t\t\t"AMIC1", "MIC BIAS1",
 \t\t\t\t"AMIC2", "MIC BIAS2",
 \t\t\t\t"AMIC3", "MIC BIAS3",
-\t\t\t\t"TX SWR_INPUT0", "ADC1_OUTPUT",
-\t\t\t\t"TX SWR_INPUT1", "ADC2_OUTPUT",
-\t\t\t\t"TX SWR_INPUT2", "ADC3_OUTPUT";"""
+\t\t\t\t"TX SWR_INPUT0", "ADC2_OUTPUT",
+\t\t\t\t"TX SWR_INPUT4", "ADC1_OUTPUT",
+\t\t\t\t"TX SWR_INPUT5", "ADC3_OUTPUT";"""
     snd_blk, n_pinctrl = re.subn(
         r'^(\t{2}pinctrl-names = "default";)$',
         r'\1\n' + routing_prop,
