@@ -65,6 +65,34 @@ static const struct ak73xx_chipdef ak7375_cdef = {
 	.power_delay_us	= 10000,
 };
 
+static const struct ak73xx_chipdef ak7316_cdef = {
+	.reg_position	= 0x0,
+	.reg_cont	= 0x2,
+	.shift_pos	= 2,	/* 14 bits position values, need to << 2 */
+	.mode_active	= 0x0,
+	.mode_standby	= 0x20,
+	.has_standby	= true,
+	.focus_pos_max	= 16383,
+	.focus_steps	= 1,
+	.ctrl_steps	= 256,
+	.ctrl_delay_us	= 1000,
+	.power_delay_us	= 10000,
+};
+
+static const struct ak73xx_chipdef aw86016_cdef = {
+	.reg_position	= 0x3,
+	.reg_cont	= 0x2,
+	.shift_pos	= 0,	/* 10 bits position values in [9:0] */
+	.mode_active	= 0x0,
+	.mode_standby	= 0x1,
+	.has_standby	= true,
+	.focus_pos_max	= 1023,
+	.focus_steps	= 1,
+	.ctrl_steps	= 16,
+	.ctrl_delay_us	= 1000,
+	.power_delay_us	= 10000,
+};
+
 static const char * const ak7375_supply_names[] = {
 	"vdd",
 	"vio",
@@ -309,6 +337,8 @@ static int __maybe_unused ak7375_vcm_resume(struct device *dev)
 			       cdef->mode_active, 1);
 	if (ret) {
 		dev_err(dev, "%s I2C failure: %d\n", __func__, ret);
+		regulator_bulk_disable(ARRAY_SIZE(ak7375_supply_names),
+				       ak7375_dev->supplies);
 		return ret;
 	}
 
@@ -329,8 +359,10 @@ static int __maybe_unused ak7375_vcm_resume(struct device *dev)
 }
 
 static const struct of_device_id ak7375_of_table[] = {
+	{ .compatible = "asahi-kasei,ak7316", .data = &ak7316_cdef, },
 	{ .compatible = "asahi-kasei,ak7345", .data = &ak7345_cdef, },
 	{ .compatible = "asahi-kasei,ak7375", .data = &ak7375_cdef, },
+	{ .compatible = "awinic,aw86016", .data = &aw86016_cdef, },
 	{ /* sentinel */ }
 };
 MODULE_DEVICE_TABLE(of, ak7375_of_table);
