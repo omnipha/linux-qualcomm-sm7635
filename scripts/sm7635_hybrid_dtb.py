@@ -3019,7 +3019,7 @@ def patch_lpass_audio(dts: str) -> str:
 \t\t\tphandle = <{ph_swr1}>;
 
 \t\t\tcodec@0,4 {{
-\t\t\t\tcompatible = "sdw20217010a00";
+\t\t\t\tcompatible = "sdw20217011000";
 \t\t\t\treg = <0x00 0x04>;
 \t\t\t\tqcom,rx-port-mapping = <0x01 0x02 0x03 0x04 0x05>;
 \t\t\t\tqcom,rx-channel-mapping = /bits/ 8 <0x01 0x02 0x01 0x01 0x02 0x01 0x01 0x02>;
@@ -3066,7 +3066,7 @@ def patch_lpass_audio(dts: str) -> str:
 \t\t\tphandle = <{ph_swr2}>;
 
 \t\t\tcodec@0,3 {{
-\t\t\t\tcompatible = "sdw20217010a00";
+\t\t\t\tcompatible = "sdw20217011000";
 \t\t\t\treg = <0x00 0x03>;
 \t\t\t\tqcom,tx-port-mapping = <0x01 0x01 0x02 0x03>;
 \t\t\t\tqcom,tx-channel-mapping = /bits/ 8 <0x01 0x02 0x01 0x01 0x02 0x03 0x03 0x04 0x01 0x02 0x03 0x04>;
