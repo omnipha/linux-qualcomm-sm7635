@@ -78,6 +78,7 @@ static const unsigned int wcd9378_sys_usage_profiles[] = {
 };
 
 struct wcd9378_priv {
+	struct snd_soc_component *component;
 	struct sdw_slave *tx_sdw_dev;
 	struct wcd9378_sdw_priv *sdw_priv[NUM_CODEC_DAIS];
 	struct device *txdev;
@@ -980,12 +981,26 @@ static void wcd9378_set_micb_usage_vals(struct snd_soc_component *component)
 	}
 }
 
+static void wcd9378_init_sdca_intr(struct wcd9378_priv *wcd9378)
+{
+	/*
+	 * SDCA interrupt type configuration, mirroring the downstream init
+	 * sequence. Nothing consumes these interrupts yet (no MBHC support);
+	 * kept so the bring-up sequence validated on hardware is unchanged.
+	 */
+	sdw_write(wcd9378->tx_sdw_dev, WCD9378_SWRS_SCP_SDCA_INTRTYPE_1, 0xff);
+	sdw_write(wcd9378->tx_sdw_dev, WCD9378_SWRS_SCP_SDCA_INTRTYPE_2, 0x0b);
+	sdw_write(wcd9378->tx_sdw_dev, WCD9378_SWRS_SCP_SDCA_INTRTYPE_3, 0xff);
+}
+
 static int wcd9378_soc_codec_probe(struct snd_soc_component *component)
 {
 	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
 	struct device *dev = component->dev;
 	unsigned int part0 = 0, part1 = 0;
 	int ret;
+
+	wcd9378->component = component;
 
 	ret = sdw_slave_wait_for_init(wcd9378->tx_sdw_dev, 5000);
 	if (ret)
@@ -1001,14 +1016,7 @@ static int wcd9378_soc_codec_probe(struct snd_soc_component *component)
 	regmap_read(wcd9378->regmap, WCD9378_DEV_PART_ID_1, &part1);
 	dev_dbg(dev, "WCD9378 part id %#x\n", (part1 << 8) | part0);
 
-	/*
-	 * SDCA interrupt type configuration, mirroring the downstream init
-	 * sequence. Nothing consumes these interrupts yet (no MBHC support);
-	 * kept so the bring-up sequence validated on hardware is unchanged.
-	 */
-	sdw_write(wcd9378->tx_sdw_dev, WCD9378_SWRS_SCP_SDCA_INTRTYPE_1, 0xff);
-	sdw_write(wcd9378->tx_sdw_dev, WCD9378_SWRS_SCP_SDCA_INTRTYPE_2, 0x0b);
-	sdw_write(wcd9378->tx_sdw_dev, WCD9378_SWRS_SCP_SDCA_INTRTYPE_3, 0xff);
+	wcd9378_init_sdca_intr(wcd9378);
 
 	wcd9378_io_init(component);
 	wcd9378_set_micb_usage_vals(component);
@@ -1361,6 +1369,76 @@ static void wcd9378_remove(struct platform_device *pdev)
 	pm_runtime_dont_use_autosuspend(dev);
 }
 
+static int wcd9378_suspend(struct device *dev)
+{
+	struct wcd9378_priv *wcd9378 = dev_get_drvdata(dev);
+
+	if (!wcd9378->component || !wcd9378->txdev || !wcd9378->regmap)
+		return 0;
+
+	regcache_cache_only(wcd9378->regmap, true);
+	regcache_mark_dirty(wcd9378->regmap);
+	pm_runtime_put_sync(wcd9378->txdev);
+
+	return 0;
+}
+
+static int wcd9378_resume(struct device *dev)
+{
+	struct wcd9378_priv *wcd9378 = dev_get_drvdata(dev);
+	struct sdw_slave *rx_sdw = NULL;
+	int ret, rx_ret = -ENODEV;
+
+	if (!wcd9378->component || !wcd9378->txdev || !wcd9378->regmap)
+		return 0;
+
+	ret = pm_runtime_resume_and_get(wcd9378->txdev);
+	if (ret < 0)
+		return ret;
+
+	if (wcd9378->rxdev) {
+		rx_ret = pm_runtime_resume_and_get(wcd9378->rxdev);
+		if (rx_ret >= 0)
+			rx_sdw = dev_to_sdw_dev(wcd9378->rxdev);
+	}
+
+	/*
+	 * Keep regcache dirty and cache-only across the GPIO reset so
+	 * wcd_update_status() re-syncs all registers once the TX slave
+	 * re-attaches, then re-run analog init and FUNC_ACT boot.
+	 */
+	regcache_cache_only(wcd9378->regmap, true);
+	regcache_mark_dirty(wcd9378->regmap);
+
+	reinit_completion(&wcd9378->tx_sdw_dev->enumeration_complete);
+	reinit_completion(&wcd9378->tx_sdw_dev->initialization_complete);
+	if (rx_sdw) {
+		reinit_completion(&rx_sdw->enumeration_complete);
+		reinit_completion(&rx_sdw->initialization_complete);
+	}
+
+	wcd9378_reset(wcd9378);
+
+	ret = sdw_slave_wait_for_init(wcd9378->tx_sdw_dev, 5000);
+	if (rx_sdw) {
+		if (sdw_slave_wait_for_init(rx_sdw, 5000))
+			dev_warn(dev, "RX slave re-init timed out on resume\n");
+		pm_runtime_put_autosuspend(wcd9378->rxdev);
+	}
+	if (ret) {
+		dev_err(dev, "TX slave re-init timed out on resume: %d\n", ret);
+		return ret;
+	}
+
+	wcd9378_init_sdca_intr(wcd9378);
+
+	wcd9378_io_init(wcd9378->component);
+
+	return 0;
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(wcd9378_pm_ops, wcd9378_suspend, wcd9378_resume);
+
 static const struct of_device_id wcd9378_of_match[] = {
 	{ .compatible = "qcom,wcd9378-codec" },
 	{ }
@@ -1373,6 +1451,7 @@ static struct platform_driver wcd9378_codec_driver = {
 	.driver = {
 		.name = "wcd9378_codec",
 		.of_match_table = wcd9378_of_match,
+		.pm = pm_sleep_ptr(&wcd9378_pm_ops),
 		.suppress_bind_attrs = true,
 	},
 };
