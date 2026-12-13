@@ -53,9 +53,14 @@
 #define		CSID_CFG0_DTID_MASK			GENMASK(28, 27)
 #define		CSID_CFG0_ENABLE			BIT(31)
 
+#define CSID_CFG1(iface)					(0x204 + 0x100 * (iface))
+#define		CSID_CFG1_TIMESTAMP_STB_POST_IRQ	BIT(1)
+
 #define CSID_CTRL(iface)					(0x208 + 0x100 * (iface))
 #define CSID_CTRL_HALT_AT_FRAME_BOUNDARY		0
 #define CSID_CTRL_RESUME_AT_FRAME_BOUNDARY		1
+
+#define CSID_RDI_FORMAT_MEASURE_CFG0(iface)			(0x2b0 + 0x100 * (iface))
 
 enum csid_iface {
 	CSID_IFACE_PIX,
@@ -127,15 +132,21 @@ static void __csid_configure_stream(struct csid_device *csid, u8 enable, u8 port
 	val |= FIELD_PREP(CSID_CFG0_VC_MASK, vc);
 	val |= FIELD_PREP(CSID_CFG0_DTID_MASK, dt_id);
 
-	if (enable)
-		val |= CSID_CFG0_ENABLE;
-
 	dev_dbg(csid->camss->dev, "CSID%u: Stream %s (dt:0x%x df=0x%x port=%u vc=%u)\n",
 		csid->id, enable ? "enable" : "disable", format->data_type,
 		format->decode_format, port, vc);
 
 	writel_relaxed(val, csid->base + CSID_CFG0(iface));
-	writel_relaxed(enable, csid->base + CSID_CTRL(iface));
+	writel_relaxed(CSID_CFG1_TIMESTAMP_STB_POST_IRQ, csid->base + CSID_CFG1(iface));
+	if (iface != CSID_IFACE_PIX)
+		writel_relaxed(0x9, csid->base + CSID_RDI_FORMAT_MEASURE_CFG0(iface));
+	writel_relaxed(CSID_CTRL_HALT_AT_FRAME_BOUNDARY, csid->base + CSID_CTRL(iface));
+
+	if (enable) {
+		writel_relaxed(val | CSID_CFG0_ENABLE, csid->base + CSID_CFG0(iface));
+		writel_relaxed(CSID_CTRL_RESUME_AT_FRAME_BOUNDARY,
+			       csid->base + CSID_CTRL(iface));
+	}
 }
 
 static void csid_configure_streams(struct csid_device *csid, u8 enable)
