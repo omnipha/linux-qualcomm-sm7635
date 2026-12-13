@@ -39,12 +39,13 @@
 
 #define CSID_CSI2_RX_CFG1					(0x104)
 #define		CSI2_RX_CFG1_PACKET_ECC_CORRECTION_EN	BIT(0)
+#define		CSI2_RX_CFG1_VC_MODE			BIT(2)
 #define		CSI2_RX_CFG1_MISR_EN			BIT(6)
 #define		CSI2_RX_CFG1_CGC_MODE			BIT(7)
 
 #define CSID_CFG0(iface)					(0x200 + 0x100 * (iface))
 #define		CSID_CFG0_BYTE_CNTR_EN			BIT(0)
-#define		CSID_CFG0_TIMESTAMP_EN			BIT(1)
+#define		CSID_CFG0_TIMESTAMP_EN			BIT(2)
 #define		CSID_CFG0_DECODE_FORMAT_MASK		GENMASK(15, 12)
 #define		CSID_CFG0_DECODE_FORMAT_NOP		CSID_CFG0_DECODE_FORMAT_MASK
 #define		CSID_CFG0_DT_MASK			GENMASK(21, 16)
@@ -85,7 +86,9 @@ static void __csid_configure_rx(struct csid_device *csid, struct csid_phy_config
 		val |= CSI2_RX_CFG0_PHY_TYPE_SEL;
 	writel_relaxed(val, csid->base + CSID_CSI2_RX_CFG0);
 
-	val = CSI2_RX_CFG1_PACKET_ECC_CORRECTION_EN;
+	val = CSI2_RX_CFG1_PACKET_ECC_CORRECTION_EN |
+	      CSI2_RX_CFG1_VC_MODE |
+	      CSI2_RX_CFG1_MISR_EN;
 	writel_relaxed(val, csid->base + CSID_CSI2_RX_CFG1);
 }
 
@@ -119,6 +122,7 @@ static void __csid_configure_stream(struct csid_device *csid, u8 enable, u8 port
 	else /* RDI is raw, no decoding */
 		val = CSID_CFG0_DECODE_FORMAT_NOP;
 
+	val |= CSID_CFG0_BYTE_CNTR_EN | CSID_CFG0_TIMESTAMP_EN;
 	val |= FIELD_PREP(CSID_CFG0_DT_MASK, format->data_type);
 	val |= FIELD_PREP(CSID_CFG0_VC_MASK, vc);
 	val |= FIELD_PREP(CSID_CFG0_DTID_MASK, dt_id);
