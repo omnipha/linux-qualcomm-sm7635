@@ -36,6 +36,11 @@ struct ak73xx_chipdef {
 	 * I2C messages.
 	 */
 	u16 power_delay_us;
+	/*
+	 * Optional settling time after exiting standby/sleep before
+	 * writing the target position register.
+	 */
+	u16 mode_delay_us;
 };
 
 static const struct ak73xx_chipdef ak7345_cdef = {
@@ -77,6 +82,7 @@ static const struct ak73xx_chipdef ak7316_cdef = {
 	.ctrl_steps	= 256,
 	.ctrl_delay_us	= 1000,
 	.power_delay_us	= 10000,
+	.mode_delay_us	= 5000,
 };
 
 static const struct ak73xx_chipdef aw86016_cdef = {
@@ -341,6 +347,9 @@ static int __maybe_unused ak7375_vcm_resume(struct device *dev)
 				       ak7375_dev->supplies);
 		return ret;
 	}
+
+	if (cdef->mode_delay_us)
+		usleep_range(cdef->mode_delay_us, cdef->mode_delay_us + 500);
 
 	for (val = ak7375_dev->focus->val % cdef->ctrl_steps;
 	     val <= ak7375_dev->focus->val;
