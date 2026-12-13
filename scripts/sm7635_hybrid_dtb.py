@@ -216,6 +216,7 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
         ph_s3b,
         ph_bob,
         ph_l7b,
+        ph_l8b,
         ph_l9b,
         ph_l12b,
         ph_l17b,
@@ -223,7 +224,7 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
         ph_l19b,
         ph_l23b,
         ph_l4f,
-    ) = next_phandles(dts, 21)
+    ) = next_phandles(dts, 22)
 
     # Root fixed supply vph_pwr for RPMh regulators
     vph_node = f"""\tregulator-vph-pwr {{
@@ -392,6 +393,14 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
 \t\t\t\t\tregulator-max-microvolt = <0x1b7740>;
 \t\t\t\t\tregulator-initial-mode = <0x03>;
 \t\t\t\t\tphandle = <{ph_l7b}>;
+\t\t\t\t}};
+
+\t\t\t\tldo8 {{
+\t\t\t\t\tregulator-name = "vreg_l8b";
+\t\t\t\t\tregulator-min-microvolt = <0x1b7740>;
+\t\t\t\t\tregulator-max-microvolt = <0x1b7740>;
+\t\t\t\t\tregulator-initial-mode = <0x03>;
+\t\t\t\t\tphandle = <{ph_l8b}>;
 \t\t\t\t}};
 
 \t\t\t\tldo9 {{
@@ -2883,6 +2892,217 @@ def patch_trng(dts: str) -> str:
     return dts
 
 
+def patch_lpass_audio(dts: str) -> str:
+    """Wire mainline lpass_tlmm, VA/RX/TX macros, SoundWire swr1/swr2, and WCD937x discovery (#36)."""
+    tlmm_ph = get_phandle(dts, r'^\t\tpinctrl@f100000 \{$')
+    q6prmcc_ph = get_phandle(dts, r'^\t{6}clock-controller \{$')
+    l7b_ph = get_reg_phandle(dts, "vreg_l7b")
+    l8b_ph = get_reg_phandle(dts, "vreg_l8b")
+    bob_ph = get_reg_phandle(dts, "vreg_bob")
+
+    (
+        ph_lpass_tlmm,
+        ph_tx_swr_act,
+        ph_rx_swr_act,
+        ph_vamacro,
+        ph_rxmacro,
+        ph_txmacro,
+        ph_swr1,
+        ph_swr2,
+        ph_wcd_rx,
+        ph_wcd_tx,
+        ph_wcd,
+    ) = next_phandles(dts, 11)
+
+    # Remove downstream spf_core_platform children replaced by mainline /soc nodes
+    dts = replace_node_block(dts, r'^\t{3}lpi_pinctrl@3440000 \{$', "")
+    dts = replace_node_block(dts, r'^\t{3}lpass-cdc \{$', "")
+
+    lpass_soc_nodes = f"""\t\tpinctrl@3440000 {{
+\t\t\tcompatible = "qcom,milos-lpass-lpi-pinctrl";
+\t\t\treg = <0x03440000 0x00020000 0x034d0000 0x00010000>;
+\t\t\tgpio-controller;
+\t\t\t#gpio-cells = <0x02>;
+\t\t\tgpio-ranges = <{ph_lpass_tlmm} 0x00 0x00 0x17>;
+\t\t\tclocks = <{q6prmcc_ph} 0x66 0x01 {q6prmcc_ph} 0x67 0x01>;
+\t\t\tclock-names = "core", "audio";
+\t\t\tphandle = <{ph_lpass_tlmm}>;
+
+\t\t\ttx-swr-active-state {{
+\t\t\t\tphandle = <{ph_tx_swr_act}>;
+
+\t\t\t\tclk-pins {{
+\t\t\t\t\tpins = "gpio0";
+\t\t\t\t\tfunction = "swr_tx_clk";
+\t\t\t\t\tdrive-strength = <0x04>;
+\t\t\t\t\tslew-rate = <0x01>;
+\t\t\t\t\tbias-disable;
+\t\t\t\t}};
+
+\t\t\t\tdata-pins {{
+\t\t\t\t\tpins = "gpio1", "gpio2", "gpio14";
+\t\t\t\t\tfunction = "swr_tx_data";
+\t\t\t\t\tdrive-strength = <0x04>;
+\t\t\t\t\tslew-rate = <0x01>;
+\t\t\t\t\tbias-bus-hold;
+\t\t\t\t}};
+\t\t\t}};
+
+\t\t\trx-swr-active-state {{
+\t\t\t\tphandle = <{ph_rx_swr_act}>;
+
+\t\t\t\tclk-pins {{
+\t\t\t\t\tpins = "gpio3";
+\t\t\t\t\tfunction = "swr_rx_clk";
+\t\t\t\t\tdrive-strength = <0x02>;
+\t\t\t\t\tslew-rate = <0x01>;
+\t\t\t\t\tbias-disable;
+\t\t\t\t}};
+
+\t\t\t\tdata-pins {{
+\t\t\t\t\tpins = "gpio4", "gpio5";
+\t\t\t\t\tfunction = "swr_rx_data";
+\t\t\t\t\tdrive-strength = <0x02>;
+\t\t\t\t\tslew-rate = <0x01>;
+\t\t\t\t\tbias-bus-hold;
+\t\t\t\t}};
+\t\t\t}};
+\t\t}};
+
+\t\tcodec@33f0000 {{
+\t\t\tcompatible = "qcom,sm8650-lpass-va-macro", "qcom,sm8550-lpass-va-macro";
+\t\t\treg = <0x033f0000 0x00001000>;
+\t\t\tclocks = <{q6prmcc_ph} 0x39 0x01 {q6prmcc_ph} 0x66 0x01 {q6prmcc_ph} 0x67 0x01>;
+\t\t\tclock-names = "mclk", "macro", "dcodec";
+\t\t\t#clock-cells = <0x00>;
+\t\t\tclock-output-names = "fsgen";
+\t\t\t#sound-dai-cells = <0x01>;
+\t\t\tqcom,dmic-sample-rate = <0x927c0>;
+\t\t\tphandle = <{ph_vamacro}>;
+\t\t}};
+
+\t\tcodec@3200000 {{
+\t\t\tcompatible = "qcom,sm8650-lpass-rx-macro", "qcom,sm8550-lpass-rx-macro";
+\t\t\treg = <0x03200000 0x00001000>;
+\t\t\tclocks = <{q6prmcc_ph} 0x40 0x01 {q6prmcc_ph} 0x66 0x01 {q6prmcc_ph} 0x67 0x01 {ph_vamacro}>;
+\t\t\tclock-names = "mclk", "macro", "dcodec", "fsgen";
+\t\t\t#clock-cells = <0x00>;
+\t\t\tclock-output-names = "mclk";
+\t\t\t#sound-dai-cells = <0x01>;
+\t\t\tphandle = <{ph_rxmacro}>;
+\t\t}};
+
+\t\tsoundwire@3210000 {{
+\t\t\tcompatible = "qcom,soundwire-v2.0.0";
+\t\t\treg = <0x03210000 0x00010000>;
+\t\t\tinterrupts = <0x00 0x9b 0x04>;
+\t\t\tclocks = <{ph_rxmacro}>;
+\t\t\tclock-names = "iface";
+\t\t\tlabel = "RX";
+\t\t\tpinctrl-0 = <{ph_rx_swr_act}>;
+\t\t\tpinctrl-names = "default";
+\t\t\tqcom,ports-sinterval = /bits/ 16 <0x03 0x1f 0x1f 0x07 0x03 0xff 0xff 0x31 0xff 0xff 0xff 0xff>;
+\t\t\tqcom,ports-offset1 = /bits/ 8 <0x00 0x00 0x0b 0x09 0x01 0xff 0xff 0x00 0xff 0xff 0xff 0xff>;
+\t\t\tqcom,ports-offset2 = /bits/ 8 <0x00 0x00 0x0b 0x00 0x00 0xff 0xff 0x00 0xff 0xff 0xff 0xff>;
+\t\t\tqcom,ports-hstart = /bits/ 8 <0xff 0x03 0xff 0xff 0xff 0xff 0xff 0x00 0xff 0xff 0xff 0xff>;
+\t\t\tqcom,ports-hstop = /bits/ 8 <0xff 0x06 0xff 0xff 0xff 0xff 0xff 0x0f 0xff 0xff 0xff 0xff>;
+\t\t\tqcom,ports-word-length = /bits/ 8 <0x01 0x07 0x04 0xff 0xff 0xff 0xff 0x18 0xff 0xff 0xff 0xff>;
+\t\t\tqcom,ports-block-pack-mode = /bits/ 8 <0xff 0x00 0x01 0xff 0xff 0xff 0xff 0x01 0xff 0xff 0xff 0xff>;
+\t\t\tqcom,ports-block-group-count = /bits/ 8 <0xff 0xff 0xff 0x01 0x03 0xff 0xff 0x00 0xff 0xff 0xff 0xff>;
+\t\t\tqcom,ports-lane-control = /bits/ 8 <0x01 0x00 0x00 0x00 0x00 0xff 0xff 0x01 0xff 0xff 0xff 0xff>;
+\t\t\t#address-cells = <0x02>;
+\t\t\t#size-cells = <0x00>;
+\t\t\t#sound-dai-cells = <0x01>;
+\t\t\tstatus = "okay";
+\t\t\tphandle = <{ph_swr1}>;
+
+\t\t\tcodec@0,4 {{
+\t\t\t\tcompatible = "sdw20217010a00";
+\t\t\t\treg = <0x00 0x04>;
+\t\t\t\tqcom,rx-port-mapping = <0x01 0x02 0x03 0x04 0x05>;
+\t\t\t\tqcom,rx-channel-mapping = /bits/ 8 <0x01 0x02 0x01 0x01 0x02 0x01 0x01 0x02>;
+\t\t\t\tphandle = <{ph_wcd_rx}>;
+\t\t\t}};
+\t\t}};
+
+\t\tcodec@3220000 {{
+\t\t\tcompatible = "qcom,sm8650-lpass-tx-macro", "qcom,sm8550-lpass-tx-macro";
+\t\t\treg = <0x03220000 0x00001000>;
+\t\t\tclocks = <{q6prmcc_ph} 0x39 0x01 {q6prmcc_ph} 0x66 0x01 {q6prmcc_ph} 0x67 0x01 {ph_vamacro}>;
+\t\t\tclock-names = "mclk", "macro", "dcodec", "fsgen";
+\t\t\t#clock-cells = <0x00>;
+\t\t\tclock-output-names = "mclk";
+\t\t\t#sound-dai-cells = <0x01>;
+\t\t\tphandle = <{ph_txmacro}>;
+\t\t}};
+
+\t\tsoundwire@33b0000 {{
+\t\t\tcompatible = "qcom,soundwire-v2.0.0";
+\t\t\treg = <0x033b0000 0x00010000>;
+\t\t\tinterrupts = <0x00 0x1f0 0x04 0x00 0x8c 0x04>;
+\t\t\tinterrupt-names = "core", "wakeup";
+\t\t\tclocks = <{ph_txmacro}>;
+\t\t\tclock-names = "iface";
+\t\t\tlabel = "TX";
+\t\t\tpinctrl-0 = <{ph_tx_swr_act}>;
+\t\t\tpinctrl-names = "default";
+\t\t\tqcom,ports-sinterval-low = /bits/ 8 <0x00 0x01 0x01 0x03 0x03>;
+\t\t\tqcom,ports-offset1 = /bits/ 8 <0x00 0x00 0x00 0x01 0x01>;
+\t\t\tqcom,ports-offset2 = /bits/ 8 <0x00 0x00 0x00 0x00 0x00>;
+\t\t\tqcom,ports-hstart = /bits/ 8 <0xff 0xff 0xff 0xff 0xff>;
+\t\t\tqcom,ports-hstop = /bits/ 8 <0xff 0xff 0xff 0xff 0xff>;
+\t\t\tqcom,ports-word-length = /bits/ 8 <0xff 0xff 0xff 0xff 0xff>;
+\t\t\tqcom,ports-block-pack-mode = /bits/ 8 <0xff 0xff 0xff 0xff 0xff>;
+\t\t\tqcom,ports-block-group-count = /bits/ 8 <0xff 0xff 0xff 0xff 0xff>;
+\t\t\tqcom,ports-lane-control = /bits/ 8 <0xff 0x01 0x02 0x00 0x00>;
+\t\t\t#address-cells = <0x02>;
+\t\t\t#size-cells = <0x00>;
+\t\t\t#sound-dai-cells = <0x01>;
+\t\t\tstatus = "okay";
+\t\t\tphandle = <{ph_swr2}>;
+
+\t\t\tcodec@0,3 {{
+\t\t\t\tcompatible = "sdw20217010a00";
+\t\t\t\treg = <0x00 0x03>;
+\t\t\t\tqcom,tx-port-mapping = <0x02 0x02 0x03 0x04>;
+\t\t\t\tqcom,tx-channel-mapping = /bits/ 8 <0x01 0x02 0x01 0x01 0x02 0x03 0x03 0x04 0x01 0x02 0x03 0x04>;
+\t\t\t\tphandle = <{ph_wcd_tx}>;
+\t\t\t}};
+\t\t}};"""
+
+    s_start, _ = find_node_block(dts, r'^\t{2}spf_core_platform \{$')
+    dts = dts[:s_start] + lpass_soc_nodes + "\n\n" + dts[s_start:]
+
+    wcd_node = f"""\taudio-codec {{
+\t\tcompatible = "qcom,wcd9370-codec";
+\t\treset-gpios = <{tlmm_ph} 0xa2 0x01>;
+\t\tvdd-buck-supply = <{l8b_ph}>;
+\t\tvdd-rxtx-supply = <{l7b_ph}>;
+\t\tvdd-px-supply = <{l7b_ph}>;
+\t\tvdd-mic-bias-supply = <{bob_ph}>;
+\t\tqcom,micbias1-microvolt = <0x29f630>;
+\t\tqcom,micbias2-microvolt = <0x2932e0>;
+\t\tqcom,micbias3-microvolt = <0x29f630>;
+\t\tqcom,micbias4-microvolt = <0x29f630>;
+\t\tqcom,rx-device = <{ph_wcd_rx}>;
+\t\tqcom,tx-device = <{ph_wcd_tx}>;
+\t\t#sound-dai-cells = <0x01>;
+\t\tphandle = <{ph_wcd}>;
+\t}};
+}};"""
+    dts, n = re.subn(r'\n\};\s*\Z', '\n\n' + wcd_node + '\n', dts, count=1)
+    if n != 1:
+        raise SystemExit("failed to insert root audio-codec node")
+
+    dts = dts.replace('"/soc/spf_core_platform/lpass-cdc/va-macro@33F0000/va_swr_master"', '"/soc/soundwire@33b0000"')
+    dts = dts.replace('"/soc/spf_core_platform/lpass-cdc/va-macro@33F0000"', '"/soc/codec@33f0000"')
+    dts = dts.replace('"/soc/spf_core_platform/lpass-cdc/rx-macro@3200000/rx_swr_master"', '"/soc/soundwire@3210000"')
+    dts = dts.replace('"/soc/spf_core_platform/lpass-cdc/rx-macro@3200000"', '"/soc/codec@3200000"')
+    dts = dts.replace('"/soc/spf_core_platform/lpass-cdc/tx-macro@3220000"', '"/soc/codec@3220000"')
+    dts = dts.replace('"/soc/spf_core_platform/lpi_pinctrl@3440000"', '"/soc/pinctrl@3440000"')
+    return dts
+
+
 def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.Path, out_dtb: pathlib.Path | None) -> None:
     raw = stock_vboot_path.read_bytes()
     stock = lzma.decompress(raw) if stock_vboot_path.suffix == ".xz" else raw
@@ -2945,6 +3165,7 @@ def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.P
         dts = patch_rpmh_stats(dts)
         dts = patch_usb_typec(dts)
         dts = patch_trng(dts)
+        dts = patch_lpass_audio(dts)
 
         patched_dts.write_text(dts)
         subprocess.check_call(["dtc", "-q", "-@", "-I", "dts", "-O", "dtb", "-o", str(patched_dtb), str(patched_dts)])
