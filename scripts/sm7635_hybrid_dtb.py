@@ -2163,9 +2163,9 @@ def patch_camera(dts: str) -> str:
 \t\t\t\t#address-cells = <0x01>;
 \t\t\t\t#size-cells = <0x00>;
 
-\t\t\t\tcamera@10 {{
+\t\t\t\tcamera@3d {{
 \t\t\t\t\tcompatible = "samsung,s5kjn1";
-\t\t\t\t\treg = <0x10>;
+\t\t\t\t\treg = <0x3d>;
 \t\t\t\t\tclocks = <{camcc_ph} 0x38>;
 \t\t\t\t\tassigned-clocks = <{camcc_ph} 0x38>;
 \t\t\t\t\tassigned-clock-rates = <0x016e3600>;
