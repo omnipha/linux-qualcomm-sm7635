@@ -1866,12 +1866,14 @@ def patch_camera(dts: str) -> str:
         ph_wl_ldo2,
         ph_wl_ldo3,
         ph_wl_ldo4,
+        ph_wl_ldo5,
         ph_wl_ldo6,
         ph_wl_ldo7,
         ph_wl_ldo1_j,
         ph_wl_ldo2_j,
         ph_wl_ldo3_j,
         ph_wl_ldo4_j,
+        ph_wl_ldo5_j,
         ph_gnj_ep,
         ph_front_ep,
         ph_imx882_ep,
@@ -1880,7 +1882,7 @@ def patch_camera(dts: str) -> str:
         ph_csiphy1_ep,
         ph_csiphy2_ep,
         ph_csiphy3_ep,
-    ) = next_phandles(dts, 31)
+    ) = next_phandles(dts, 33)
 
     cam_pins = f"""\t\t\tqup-i2c7-default-state {{
 \t\t\t\tphandle = <{ph_i2c7_pins}>;
@@ -2178,8 +2180,10 @@ def patch_camera(dts: str) -> str:
 
 \t\t\t\t\t\tWL_LDO5 {{
 \t\t\t\t\t\t\tregulator-name = "WL_LDO5";
-\t\t\t\t\t\t\tregulator-min-microvolt = <0x16e360>;
-\t\t\t\t\t\t\tregulator-max-microvolt = <0x2ac920>;
+\t\t\t\t\t\t\tregulator-min-microvolt = <0x2f4d60>;
+\t\t\t\t\t\t\tregulator-max-microvolt = <0x2f4d60>;
+\t\t\t\t\t\t\tregulator-always-on;
+\t\t\t\t\t\t\tphandle = <{ph_wl_ldo5}>;
 \t\t\t\t\t\t}};
 
 \t\t\t\t\t\tWL_LDO6 {{
@@ -2240,8 +2244,10 @@ def patch_camera(dts: str) -> str:
 
 \t\t\t\t\t\tWL_LDO5_j {{
 \t\t\t\t\t\t\tregulator-name = "WL_LDO5_j";
-\t\t\t\t\t\t\tregulator-min-microvolt = <0x16e360>;
+\t\t\t\t\t\t\tregulator-min-microvolt = <0x2ac920>;
 \t\t\t\t\t\t\tregulator-max-microvolt = <0x2ac920>;
+\t\t\t\t\t\t\tregulator-always-on;
+\t\t\t\t\t\t\tphandle = <{ph_wl_ldo5_j}>;
 \t\t\t\t\t\t}};
 
 \t\t\t\t\t\tWL_LDO6_j {{
@@ -2312,6 +2318,15 @@ def patch_camera(dts: str) -> str:
 \t\t\t\t\t\t}};
 \t\t\t\t\t}};
 \t\t\t\t}};
+
+\t\t\t\teeprom@50 {{
+\t\t\t\t\tcompatible = "atmel,24c64";
+\t\t\t\t\treg = <0x50>;
+\t\t\t\t\tpagesize = <0x20>;
+\t\t\t\t\tread-only;
+\t\t\t\t\tvcc-supply = <{ph_wl_ldo4}>;
+\t\t\t\t\tlabel = "cam-eeprom-wide";
+\t\t\t\t}};
 \t\t\t}};
 
 \t\t\ti2c-bus@1 {{
@@ -2344,6 +2359,15 @@ def patch_camera(dts: str) -> str:
 \t\t\t\t\t\t\tphandle = <{ph_front_ep}>;
 \t\t\t\t\t\t}};
 \t\t\t\t\t}};
+\t\t\t\t}};
+
+\t\t\t\teeprom@52 {{
+\t\t\t\t\tcompatible = "atmel,24c64";
+\t\t\t\t\treg = <0x52>;
+\t\t\t\t\tpagesize = <0x20>;
+\t\t\t\t\tread-only;
+\t\t\t\t\tvcc-supply = <{ph_wl_ldo4}>;
+\t\t\t\t\tlabel = "cam-eeprom-front";
 \t\t\t\t}};
 \t\t\t}};
 \t\t}};"""
@@ -2397,6 +2421,15 @@ def patch_camera(dts: str) -> str:
 \t\t\t\t\t\t}};
 \t\t\t\t\t}};
 \t\t\t\t}};
+
+\t\t\t\teeprom@51 {{
+\t\t\t\t\tcompatible = "atmel,24c64";
+\t\t\t\t\treg = <0x51>;
+\t\t\t\t\tpagesize = <0x20>;
+\t\t\t\t\tread-only;
+\t\t\t\t\tvcc-supply = <{ph_wl_ldo4}>;
+\t\t\t\t\tlabel = "cam-eeprom-tele";
+\t\t\t\t}};
 \t\t\t}};
 
 \t\t\ti2c-bus@1 {{
@@ -2427,6 +2460,15 @@ def patch_camera(dts: str) -> str:
 \t\t\t\t\t\t\tphandle = <{ph_imx355_ep}>;
 \t\t\t\t\t\t}};
 \t\t\t\t\t}};
+\t\t\t\t}};
+
+\t\t\t\teeprom@53 {{
+\t\t\t\t\tcompatible = "atmel,24c64";
+\t\t\t\t\treg = <0x53>;
+\t\t\t\t\tpagesize = <0x20>;
+\t\t\t\t\tread-only;
+\t\t\t\t\tvcc-supply = <{ph_wl_ldo4}>;
+\t\t\t\t\tlabel = "cam-eeprom-uw";
 \t\t\t\t}};
 \t\t\t}};
 \t\t}};
