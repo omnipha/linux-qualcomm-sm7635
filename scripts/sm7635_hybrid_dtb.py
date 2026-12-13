@@ -603,7 +603,7 @@ def patch_interconnects(dts: str) -> str:
     # Drop legacy 1-cell interconnect references from untouched stock nodes before
     # switching the NoCs to #interconnect-cells = <2> so fw_devlink never parses
     # misaligned stock phandle tuples.
-    dts = re.sub(r'(?m)^\t+interconnect(?:-names)? = [^;]+;\n', '', dts)
+    dts = re.sub(r'(?m)^\t+interconnects?(?:-names)? = [^;]+;\n', '', dts)
 
     nocs = [
         (r'^\t\tinterconnect@0 \{$', "interconnect@0", "qcom,milos-clk-virt"),
