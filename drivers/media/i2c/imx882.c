@@ -8,6 +8,7 @@
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
+#include <linux/ktime.h>
 #include <linux/module.h>
 #include <linux/pm_runtime.h>
 #include <linux/regulator/consumer.h>
@@ -108,6 +109,7 @@ struct imx882 {
 	struct v4l2_ctrl *vflip;
 
 	const struct imx882_mode *mode;
+	ktime_t power_off_ts;
 	bool streaming;
 };
 
@@ -565,7 +567,8 @@ static int imx882_set_ctrl(struct v4l2_ctrl *ctrl)
 		break;
 	}
 
-	pm_runtime_put(imx882->dev);
+	pm_runtime_mark_last_busy(imx882->dev);
+	pm_runtime_put_autosuspend(imx882->dev);
 
 	return ret;
 }
@@ -837,12 +840,14 @@ static int imx882_set_stream(struct v4l2_subdev *sd, int enable)
 
 		ret = imx882_start_streaming(imx882);
 		if (ret) {
-			pm_runtime_put(imx882->dev);
+			pm_runtime_mark_last_busy(imx882->dev);
+			pm_runtime_put_autosuspend(imx882->dev);
 			goto unlock;
 		}
 	} else {
 		imx882_stop_streaming(imx882);
-		pm_runtime_put(imx882->dev);
+		pm_runtime_mark_last_busy(imx882->dev);
+		pm_runtime_put_autosuspend(imx882->dev);
 	}
 
 	imx882->streaming = enable;
@@ -882,6 +887,14 @@ static int imx882_power_on(struct device *dev)
 	struct imx882 *imx882 = to_imx882(sd);
 	int ret;
 
+	/* Allow WL28681 LDO rails to bleed down between power cycles. */
+	if (imx882->power_off_ts) {
+		s64 off_ms = ktime_ms_delta(ktime_get(), imx882->power_off_ts);
+
+		if (off_ms >= 0 && off_ms < 300)
+			msleep(300 - off_ms);
+	}
+
 	if (imx882->vddd) {
 		ret = regulator_enable(imx882->vddd);
 		if (ret)
@@ -905,6 +918,8 @@ static int imx882_power_on(struct device *dev)
 	if (ret)
 		goto disable_vddio;
 
+	/* Ensure supplies and MCLK settle before releasing XCLR. */
+	fsleep(2000);
 	gpiod_set_value_cansleep(imx882->reset_gpio, 0);
 	fsleep(12000);
 
@@ -928,6 +943,7 @@ static int imx882_power_off(struct device *dev)
 	struct imx882 *imx882 = to_imx882(sd);
 
 	gpiod_set_value_cansleep(imx882->reset_gpio, 1);
+	fsleep(1000);
 	clk_disable_unprepare(imx882->mclk);
 
 	if (imx882->vddio)
@@ -936,6 +952,8 @@ static int imx882_power_off(struct device *dev)
 		regulator_disable(imx882->vdda);
 	if (imx882->vddd)
 		regulator_disable(imx882->vddd);
+
+	imx882->power_off_ts = ktime_get();
 
 	return 0;
 }
@@ -1137,6 +1155,9 @@ static int imx882_probe(struct i2c_client *client)
 	if (ret)
 		goto error_pm_runtime;
 
+	pm_runtime_set_autosuspend_delay(imx882->dev, 1000);
+	pm_runtime_use_autosuspend(imx882->dev);
+	pm_runtime_mark_last_busy(imx882->dev);
 	pm_runtime_idle(imx882->dev);
 
 	return 0;
