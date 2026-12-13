@@ -1826,6 +1826,7 @@ def patch_camera(dts: str) -> str:
     rpmhcc_ph = get_phandle(dts, r'^\t\t\tclock-controller \{$')
     gcc_ph = get_phandle(dts, r'^\t\tclock-controller@100000 \{$')
     camcc_ph = get_phandle(dts, r'^\t\tclock-controller@adb0000 \{$')
+    cci0_ph = get_phandle(dts, r'^\t\tqcom,cci0@ac15000 \{$')
     cci1_ph = get_phandle(dts, r'^\t\tqcom,cci1@ac16000 \{$')
     tlmm_ph = get_phandle(dts, r'^\t\tpinctrl@f100000 \{$')
     pmr735b_s, pmr735b_e = find_node_block(dts, r'^\t\t\tqcom,pmr735b@5 \{$')
@@ -1849,6 +1850,8 @@ def patch_camera(dts: str) -> str:
 
     (
         ph_i2c7_pins,
+        ph_cci0_1_act,
+        ph_cci0_1_slp,
         ph_cci1_1_act,
         ph_cci1_1_slp,
         ph_mclk1_pins,
@@ -1862,7 +1865,7 @@ def patch_camera(dts: str) -> str:
         ph_imx355_ep,
         ph_csiphy1_ep,
         ph_csiphy3_ep,
-    ) = next_phandles(dts, 14)
+    ) = next_phandles(dts, 16)
 
     cam_pins = f"""\t\t\tqup-i2c7-default-state {{
 \t\t\t\tphandle = <{ph_i2c7_pins}>;
@@ -1876,6 +1879,42 @@ def patch_camera(dts: str) -> str:
 \t\t\t\t\tpins = "gpio32", "gpio33";
 \t\t\t\t\tdrive-strength = <0x02>;
 \t\t\t\t\tbias-pull-up;
+\t\t\t\t}};
+\t\t\t}};
+
+\t\t\tcci0-1-default-state {{
+\t\t\t\tphandle = <{ph_cci0_1_act}>;
+
+\t\t\t\tsda-pins {{
+\t\t\t\t\tpins = "gpio90";
+\t\t\t\t\tfunction = "cci_i2c_sda";
+\t\t\t\t\tdrive-strength = <0x02>;
+\t\t\t\t\tbias-pull-up = <0x898>;
+\t\t\t\t}};
+
+\t\t\t\tscl-pins {{
+\t\t\t\t\tpins = "gpio91";
+\t\t\t\t\tfunction = "cci_i2c_scl";
+\t\t\t\t\tdrive-strength = <0x02>;
+\t\t\t\t\tbias-pull-up = <0x898>;
+\t\t\t\t}};
+\t\t\t}};
+
+\t\t\tcci0-1-sleep-state {{
+\t\t\t\tphandle = <{ph_cci0_1_slp}>;
+
+\t\t\t\tsda-pins {{
+\t\t\t\t\tpins = "gpio90";
+\t\t\t\t\tfunction = "cci_i2c_sda";
+\t\t\t\t\tdrive-strength = <0x02>;
+\t\t\t\t\tbias-pull-down;
+\t\t\t\t}};
+
+\t\t\t\tscl-pins {{
+\t\t\t\t\tpins = "gpio91";
+\t\t\t\t\tfunction = "cci_i2c_scl";
+\t\t\t\t\tdrive-strength = <0x02>;
+\t\t\t\t\tbias-pull-down;
 \t\t\t\t}};
 \t\t\t}};
 
@@ -1950,7 +1989,6 @@ def patch_camera(dts: str) -> str:
         raise SystemExit("failed to add camera pinctrls inside pinctrl@f100000")
 
     dts = replace_node_block(dts, r'^\t\tqcom,gdsc@add5004 \{$', "")
-    dts = replace_node_block(dts, r'^\t\tqcom,cci0@ac15000 \{$', "")
 
     camcc_new = f"""\t\tclock-controller@adb0000 {{
 \t\t\tcompatible = "qcom,milos-camcc";
@@ -2104,20 +2142,20 @@ def patch_camera(dts: str) -> str:
     if n != 1:
         raise SystemExit("failed to insert i2c@880000 inside geniqup@8c0000")
 
-    cci1_and_camss = f"""\t\tcci@ac16000 {{
+    cci0_node = f"""\t\tcci@ac15000 {{
 \t\t\tcompatible = "qcom,milos-cci", "qcom,msm8996-cci";
-\t\t\treg = <0x0ac16000 0x00001000>;
-\t\t\tinterrupts = <0x00 0x1ab 0x01>;
+\t\t\treg = <0x0ac15000 0x00001000>;
+\t\t\tinterrupts = <0x00 0x1aa 0x01>;
 \t\t\tpower-domains = <{camcc_ph} 0x00>;
-\t\t\tclocks = <{camcc_ph} 0x47 {camcc_ph} 0x1e {camcc_ph} 0x1b>;
+\t\t\tclocks = <{camcc_ph} 0x47 {camcc_ph} 0x1e {camcc_ph} 0x19>;
 \t\t\tclock-names = "soc_ahb", "cpas_ahb", "cci";
-\t\t\tpinctrl-0 = <{ph_cci1_1_act}>;
-\t\t\tpinctrl-1 = <{ph_cci1_1_slp}>;
+\t\t\tpinctrl-0 = <{ph_cci0_1_act}>;
+\t\t\tpinctrl-1 = <{ph_cci0_1_slp}>;
 \t\t\tpinctrl-names = "default", "sleep";
 \t\t\t#address-cells = <0x01>;
 \t\t\t#size-cells = <0x00>;
 \t\t\tstatus = "okay";
-\t\t\tphandle = <{cci1_ph}>;
+\t\t\tphandle = <{cci0_ph}>;
 
 \t\t\ti2c-bus@1 {{
 \t\t\t\treg = <0x01>;
@@ -2150,6 +2188,31 @@ def patch_camera(dts: str) -> str:
 \t\t\t\t\t\t}};
 \t\t\t\t\t}};
 \t\t\t\t}};
+\t\t\t}};
+\t\t}};"""
+    dts = replace_node_block(dts, r'^\t\tqcom,cci0@ac15000 \{$', cci0_node)
+    dts = dts.replace('"/soc/qcom,cci0@ac15000"', '"/soc/cci@ac15000"')
+
+    cci1_and_camss = f"""\t\tcci@ac16000 {{
+\t\t\tcompatible = "qcom,milos-cci", "qcom,msm8996-cci";
+\t\t\treg = <0x0ac16000 0x00001000>;
+\t\t\tinterrupts = <0x00 0x1ab 0x01>;
+\t\t\tpower-domains = <{camcc_ph} 0x00>;
+\t\t\tclocks = <{camcc_ph} 0x47 {camcc_ph} 0x1e {camcc_ph} 0x1b>;
+\t\t\tclock-names = "soc_ahb", "cpas_ahb", "cci";
+\t\t\tpinctrl-0 = <{ph_cci1_1_act}>;
+\t\t\tpinctrl-1 = <{ph_cci1_1_slp}>;
+\t\t\tpinctrl-names = "default", "sleep";
+\t\t\t#address-cells = <0x01>;
+\t\t\t#size-cells = <0x00>;
+\t\t\tstatus = "okay";
+\t\t\tphandle = <{cci1_ph}>;
+
+\t\t\ti2c-bus@1 {{
+\t\t\t\treg = <0x01>;
+\t\t\t\tclock-frequency = <0xf4240>;
+\t\t\t\t#address-cells = <0x01>;
+\t\t\t\t#size-cells = <0x00>;
 
 \t\t\t\tcamera@1a {{
 \t\t\t\t\tcompatible = "sony,imx355";
