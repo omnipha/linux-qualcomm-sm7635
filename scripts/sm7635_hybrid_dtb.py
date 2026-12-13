@@ -3619,6 +3619,70 @@ def patch_bwmon(dts: str) -> str:
     return dts
 
 
+def patch_cpu_thermal(dts: str) -> str:
+    """Wire passive 90C trips and cpufreq cooling-maps on all 12 CPU thermal zones (#43)."""
+    cpu0_ph = get_phandle(dts, r'^\t{2}cpu@0 \{$')
+    cpu4_ph = get_phandle(dts, r'^\t{2}cpu@400 \{$')
+    cpu7_ph = get_phandle(dts, r'^\t{2}cpu@700 \{$')
+
+    zone_targets = [
+        ("cpu-0-0-0", cpu0_ph),
+        ("cpu-0-1-0", cpu0_ph),
+        ("cpu-0-2-0", cpu0_ph),
+        ("cpu-0-3-0", cpu0_ph),
+        ("cpu-1-0-0", cpu4_ph),
+        ("cpu-1-0-1", cpu4_ph),
+        ("cpu-1-1-0", cpu4_ph),
+        ("cpu-1-1-1", cpu4_ph),
+        ("cpu-1-2-0", cpu4_ph),
+        ("cpu-1-2-1", cpu4_ph),
+        ("cpu-1-3-0", cpu7_ph),
+        ("cpu-1-3-1", cpu7_ph),
+    ]
+    trip_phs = next_phandles(dts, len(zone_targets))
+
+    for (zone_name, cpu_ph), trip_ph in zip(zone_targets, trip_phs):
+        zone_re = rf'^\t{{3}}{re.escape(zone_name)} \{{$'
+        s, e = find_node_block(dts, zone_re)
+        block = dts[s:e]
+
+        block = re.sub(
+            r'^\t{4}polling-delay-passive = <0x00>;$',
+            '\t\t\t\tpolling-delay-passive = <0x0a>;',
+            block,
+            count=1,
+            flags=re.M,
+        )
+
+        trips_s, trips_e = find_node_block(block, r'^\t{4}trips \{$')
+        trip_node = (
+            f"\n\t\t\t\t\tpassive-cfg {{\n"
+            f"\t\t\t\t\t\ttemperature = <0x15f90>;\n"
+            f"\t\t\t\t\t\thysteresis = <0x7d0>;\n"
+            f'\t\t\t\t\t\ttype = "passive";\n'
+            f"\t\t\t\t\t\tphandle = <{trip_ph}>;\n"
+            f"\t\t\t\t\t}};\n\t\t\t\t}};"
+        )
+        block = block[:trips_e - 2] + trip_node + block[trips_e:]
+
+        cmap_new = (
+            f"\t\t\t\tcooling-maps {{\n\n"
+            f"\t\t\t\t\tcpufreq_cdev {{\n"
+            f"\t\t\t\t\t\ttrip = <{trip_ph}>;\n"
+            f"\t\t\t\t\t\tcooling-device = <{cpu_ph} 0xffffffff 0xffffffff>;\n"
+            f"\t\t\t\t\t}};\n"
+            f"\t\t\t\t}};"
+        )
+        if re.search(r'^\t{4}cooling-maps \{$', block, flags=re.M):
+            block = replace_node_block(block, r'^\t{4}cooling-maps \{$', cmap_new)
+        else:
+            block = block[:-5] + "\n" + cmap_new + "\n\t\t\t};"
+
+        dts = dts[:s] + block + dts[e:]
+
+    return dts
+
+
 def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.Path, out_dtb: pathlib.Path | None) -> None:
     raw = stock_vboot_path.read_bytes()
     stock = lzma.decompress(raw) if stock_vboot_path.suffix == ".xz" else raw
@@ -3683,6 +3747,7 @@ def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.P
         dts = patch_trng(dts)
         dts = patch_lpass_audio(dts)
         dts = patch_bwmon(dts)
+        dts = patch_cpu_thermal(dts)
 
         patched_dts.write_text(dts)
         subprocess.check_call(["dtc", "-q", "-@", "-I", "dts", "-O", "dtb", "-o", str(patched_dtb), str(patched_dts)])
