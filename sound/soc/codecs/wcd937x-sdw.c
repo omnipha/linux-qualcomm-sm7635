@@ -1065,6 +1065,7 @@ static void wcd9370_remove(struct sdw_slave *pdev)
 
 static const struct sdw_device_id wcd9370_slave_id[] = {
 	SDW_SLAVE_ENTRY(0x0217, 0x10a, 0), /* WCD9370 RX/TX Device ID */
+	SDW_SLAVE_ENTRY(0x0217, 0x110, 0), /* WCD9378 RX/TX Device ID */
 	{ },
 };
 MODULE_DEVICE_TABLE(sdw, wcd9370_slave_id);
