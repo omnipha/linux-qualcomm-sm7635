@@ -13,43 +13,54 @@
 
 ✅ works · 🟡 partial · ⚪ not measured · 🔴 blocked
 
-Measured on one unit, kernel `7.3.0-g3b2ad938dcb8-dirty` and earlier. Results do not transfer to other units or models.
+Measured on one unit (`mb003`), kernel `7.3.0-gf074b9428aad` (`main` `acd5804cfddc`) and `#1`–`#43` builds. Results do not transfer to other units or models.
 
 ## 🧱 Core
 
 | | Area | State | Open |
 |---|---|---|---|
 | ✅ | Boot, storage | Boots hybrid DTB, UFS, Debian rootfs persists | |
+| 🟡 | Mainline DT | Hybrid DTB works; standalone DTB resets ABL, DTS lags script | [#46](https://github.com/omnipha/linux-qualcomm-sm7635/issues/46) |
 | ✅ | Fastboot return | Panic, watchdog, direct reboot | |
-| ✅ | CPU frequency | 8 CPUs, 3 cpufreq policies | |
-| ✅ | Crash logs | `pstore` / `ramoops` | |
+| ✅ | CPU, thermal, bwmon | 8 CPUs, 3 cpufreq policies, 44 thermal zones, LLCC bwmon | |
+| ✅ | Crash logs, TRNG | `pstore` / `ramoops`, `qcom_rng` hardware TRNG | |
+| ✅ | Compute DSP | CDSP PAS `remoteproc2`, `/dev/fastrpc-cdsp` | |
+| 🟡 | System suspend | CPUidle OSI + `qcom_stats` active; `s2idle`/deep in progress | [#44](https://github.com/omnipha/linux-qualcomm-sm7635/issues/44) |
 
 ## 🖥️ Display and input
 
 | | Area | State | Open |
 |---|---|---|---|
-| ✅ | Display | 1080×2392, 120 Hz, framebuffer and deck session | Owner photo |
-| 🟡 | Touch | FocalTech driver binds, `event2` | Finger-tap test |
-| ✅ | GPU | Adreno A810, GMU and freedreno GLES2 | |
-| ✅ | Keys | Power and volume | |
+| ✅ | Display | 1080×2392, 120 Hz, `rm69220` + `keel`/`deck`/`rudder` | |
+| ✅ | Touch | FocalTech FTS SPI, `input2`, physical multi-touch verified | |
+| ✅ | GPU | Adreno A810, GMU and `freedreno` OpenGL ES 3.2 | |
+| ✅ | Keys | Power, volume down/up, Essential/AI key | |
+| 🟡 | Haptics | `i2c8` live, `0x5f` responds `0x6b`; no RT6010 driver | [#47](https://github.com/omnipha/linux-qualcomm-sm7635/issues/47) |
+| 🔴 | Fingerprint | `goodix_fp` wrapper bound; SPI capture blocked on TZ TA | [#48](https://github.com/omnipha/linux-qualcomm-sm7635/issues/48) |
 
 ## 📡 Connectivity
 
 | | Area | State | Open |
 |---|---|---|---|
-| ✅ | Wi-Fi | WCN6750, cold-boot NetworkManager reconnect | |
-| ✅ | Bluetooth | WCN6750, `hci0` up | |
-| ✅ | USB | Gadget networking, serial, SSH | |
-| ⚪ | Modem, GPS, NFC | Not measured | |
+| ✅ | Wi-Fi | WCN6750 (`ath11k_ahb`), cold-boot NetworkManager `wlan0` | |
+| ✅ | Bluetooth | WCN6750 (`ttyHS0`), `hci0` UP, LE/BR-EDR scan verified | |
+| 🟡 | USB Type-C | Gadget (`usb0`, `ttyGS0`), UCSI, FSA4480 work; host (OTG) untested | [#49](https://github.com/omnipha/linux-qualcomm-sm7635/issues/49) |
+| 🟡 | Modem, IPA | MPSS + `rmnet_ipa0` up, IMEI via QRTR; no SIM tested | [#50](https://github.com/omnipha/linux-qualcomm-sm7635/issues/50) |
+| ⚪ | GPS, GNSS | Not measured (MPSS PDS v2 QRTR service present) | [#51](https://github.com/omnipha/linux-qualcomm-sm7635/issues/51) |
+| 🟡 | NFC | `st_nci_i2c` bound on `i2c1`; NCI 2.0 vs NDLC framing | [#52](https://github.com/omnipha/linux-qualcomm-sm7635/issues/52) |
 
 ## 🔊 Media and sensors
 
 | | Area | State | Open |
 |---|---|---|---|
-| 🟡 | Audio | ADSP + dual TFA9873 speakers, cold boot | Ear test |
-| ✅ | Rear ultrawide | IMX355 raw capture | Other cameras |
-| ✅ | Battery, charger | `qcom-battmgr`, charging and thermal | |
-| ⚪ | Sensors | Not measured | |
+| ✅ | Speakers, mics | ADSP + dual TFA9873 speakers + WCD9378 3-ADC capture | |
+| 🟡 | Earpiece, headset | WCD9378 RX playback and MBHC jack detection unimplemented | [#53](https://github.com/omnipha/linux-qualcomm-sm7635/issues/53) |
+| ✅ | Video codec | `qcom-iris` H.264/HEVC hardware encode and decode | |
+| ✅ | Flash, glyph LEDs | `pm7550` flash/torch + `aw20036` 36 glyph LEDs | |
+| ✅ | Cameras | 50MP main/tele/front + 8MP UW raw RDI, 2 VCMs, 4 EEPROMs | |
+| 🟡 | Camera ISP, apps | Raw RDI only; no ISP debayer, `libcamera`, or `v4l2-flash` | [#54](https://github.com/omnipha/linux-qualcomm-sm7635/issues/54) |
+| ✅ | Battery, charger | `qcom-battmgr`, charging, `spmi-adc5-gen3` 24/27 channels | |
+| 🟡 | Sensors | ADSP FastRPC SNS attach ok; no IIO/SSC readings | [#55](https://github.com/omnipha/linux-qualcomm-sm7635/issues/55) |
 
 ## 🔗 Evidence
 
