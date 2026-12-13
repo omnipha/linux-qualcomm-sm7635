@@ -2751,6 +2751,22 @@ def patch_vadc(dts: str) -> str:
     return dts[:start] + vadc_blk + dts[end:]
 
 
+def patch_rpmh_stats(dts: str) -> str:
+    """Adapt stock sram@c3f0000 for mainline qcom_stats (#32)."""
+    start, end = find_node_block(dts, r'^\t{2}sram@c3f0000 \{$')
+    sram_blk = dts[start:end]
+    sram_blk_new, count = re.subn(
+        r'^(\t{3})compatible = "qcom,rpmh-stats-v4";$',
+        r'\1compatible = "qcom,rpmh-stats";',
+        sram_blk,
+        count=1,
+        flags=re.M,
+    )
+    if count != 1:
+        raise SystemExit(f"expected compatible = \"qcom,rpmh-stats-v4\" in sram@c3f0000, got {count}")
+    return dts[:start] + sram_blk_new + dts[end:]
+
+
 def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.Path, out_dtb: pathlib.Path | None) -> None:
     raw = stock_vboot_path.read_bytes()
     stock = lzma.decompress(raw) if stock_vboot_path.suffix == ".xz" else raw
@@ -2810,6 +2826,7 @@ def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.P
         dts = patch_iris(dts)
         dts = patch_ipa(dts)
         dts = patch_vadc(dts)
+        dts = patch_rpmh_stats(dts)
 
         patched_dts.write_text(dts)
         subprocess.check_call(["dtc", "-q", "-@", "-I", "dts", "-O", "dtb", "-o", str(patched_dtb), str(patched_dts)])
