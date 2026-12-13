@@ -2245,7 +2245,7 @@ def patch_camera(dts: str) -> str:
 
 \t\t\t\t\t\tendpoint {{
 \t\t\t\t\t\t\tdata-lanes = <0x01 0x02 0x03 0x04>;
-\t\t\t\t\t\t\tlink-frequencies = /bits/ 64 <0x48ab9000>;
+\t\t\t\t\t\t\tlink-frequencies = /bits/ 64 <0x48ab8400>;
 \t\t\t\t\t\t\tremote-endpoint = <{ph_csiphy0_ep}>;
 \t\t\t\t\t\t\tphandle = <{ph_gnj_ep}>;
 \t\t\t\t\t\t}};
