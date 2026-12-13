@@ -4551,7 +4551,7 @@ static const struct resources_wrapper csid_wrapper_res_x1e80100 = {
 		.clock_rate = {						\
 			{ 0 },						\
 			{ 0 },						\
-			{ 200000000, 300000000, 400000000 },		\
+			{ 300000000, 400000000 },			\
 			{ 300000000 },					\
 		},							\
 		.reg = { "csiphy" #idx },				\
@@ -4585,7 +4585,7 @@ static const struct camss_subdev_resources csiphy_res_milos[] = {
 			{ 0 },						\
 			{ 0 },						\
 			{ 0 },						\
-			{ 200000000, 300000000, 400000000 },		\
+			{ 300000000, 400000000 },			\
 			{ 0 },						\
 			{ 0 },						\
 		},							\
@@ -4622,7 +4622,7 @@ static const struct camss_subdev_resources csid_res_milos[] = {
 			{ 0 },						\
 			{ 0 },						\
 			{ 0 },						\
-			{ 0 },						\
+			{ 300000000, 400000000 },			\
 			{ 0 },						\
 			{ 0 },						\
 			{ 350000000, 570000000, 600000000, 725000000 },	\
