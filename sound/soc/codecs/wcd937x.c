@@ -2522,6 +2522,8 @@ static int wcd937x_soc_codec_probe(struct snd_soc_component *component)
 	}
 
 	wcd937x_io_init(wcd937x->regmap);
+	if (wcd937x->tx_sdw_dev->id.part_id == 0x110)
+		regmap_write(wcd937x->regmap, WCD937X_DIGITAL_TX_DATA_EDGE_CTL, 0x80);
 	/* Set all interrupts as edge triggered */
 	for (i = 0; i < wcd937x_regmap_irq_chip.num_regs; i++)
 		regmap_write(wcd937x->regmap, (WCD937X_DIGITAL_INTR_LEVEL_0 + i), 0);
