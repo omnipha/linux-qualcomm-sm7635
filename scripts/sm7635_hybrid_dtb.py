@@ -2734,6 +2734,23 @@ def patch_ipa(dts: str) -> str:
     return dts
 
 
+def patch_vadc(dts: str) -> str:
+    """Adapt stock pmk8550 vadc@9000 for mainline qcom-spmi-adc5-gen3 + adc-tm5-gen3 (#31)."""
+    start, end = find_node_block(dts, r'^\t{4}vadc@9000 \{$')
+    vadc_blk = dts[start:end]
+    for unsupported in (r'^\t{5}pm8550b_lite_die_temp \{$', r'^\t{5}pmiv0104_bat_therm \{$'):
+        vadc_blk = replace_node_block(vadc_blk, unsupported, "")
+    vadc_blk, tm_count = re.subn(
+        r'^(\t{6})qcom,adc-tm-type = <0x01>;$',
+        r'\1qcom,adc-tm;',
+        vadc_blk,
+        flags=re.M,
+    )
+    if tm_count != 11:
+        raise SystemExit(f"expected 11 qcom,adc-tm-type channels in vadc@9000, got {tm_count}")
+    return dts[:start] + vadc_blk + dts[end:]
+
+
 def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.Path, out_dtb: pathlib.Path | None) -> None:
     raw = stock_vboot_path.read_bytes()
     stock = lzma.decompress(raw) if stock_vboot_path.suffix == ".xz" else raw
@@ -2792,6 +2809,7 @@ def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.P
         dts = patch_flash_led(dts)
         dts = patch_iris(dts)
         dts = patch_ipa(dts)
+        dts = patch_vadc(dts)
 
         patched_dts.write_text(dts)
         subprocess.check_call(["dtc", "-q", "-@", "-I", "dts", "-O", "dtb", "-o", str(patched_dtb), str(patched_dts)])
