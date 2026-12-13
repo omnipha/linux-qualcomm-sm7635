@@ -218,16 +218,20 @@ static irqreturn_t vfe_isr(int irq, void *dev)
 		}
 
 		if (bus_status & TFE_BUS_IRQ_MASK_0_CONS_VIOL)
-			dev_err_ratelimited(vfe->camss->dev, "VFE%u: Bad config violation",
+			dev_err_ratelimited(vfe->camss->dev, "VFE%u: Bad config violation\n",
 					    vfe->id);
 
 		if (bus_status & TFE_BUS_IRQ_MASK_0_VIOL)
-			dev_err_ratelimited(vfe->camss->dev, "VFE%u: Input data violation",
-					    vfe->id);
+			dev_err_ratelimited(vfe->camss->dev,
+					    "VFE%u: Input data violation (0x%x)\n",
+					    vfe->id,
+					    readl_relaxed(vfe->base + TFE_BUS_VIOLATION_STATUS(vfe)));
 
 		if (bus_status & TFE_BUS_IRQ_MASK_0_IMG_VIOL)
-			dev_err_ratelimited(vfe->camss->dev, "VFE%u: Image size violation",
-					    vfe->id);
+			dev_err_ratelimited(vfe->camss->dev,
+					    "VFE%u: Image size violation (0x%x)\n",
+					    vfe->id,
+					    readl_relaxed(vfe->base + TFE_BUS_IMAGE_SZ_VIOLATION_STATUS(vfe)));
 	}
 
 	status = readl_relaxed(vfe->base + TFE_BUS_OVERFLOW_STATUS(vfe));

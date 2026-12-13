@@ -912,6 +912,15 @@ static const struct csiphy_lane_regs lane_regs_milos_cphy[] = {
 	{0x0a60, 0xa8, 0x00, CSIPHY_DEFAULT_PARAMS},
 	{0x0a84, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
 	{0x0a90, 0x02, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0e94, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0ea0, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0e90, 0x0f, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0e98, 0x08, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0e94, 0x07, 0xd1, CSIPHY_DEFAULT_PARAMS},
+	{0x0094, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x00a0, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0090, 0x0f, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0098, 0x08, 0x00, CSIPHY_DEFAULT_PARAMS},
 };
 
 /* 4nm 2PH v 2.1.2 2p5Gbps 4 lane DPHY mode */
@@ -1311,11 +1320,6 @@ static void csiphy_lanes_enable(struct csiphy_device *csiphy,
 			val |= BIT(c->data[i].pos * 2 + 1);
 		writel_relaxed(val, csiphy->base +
 			       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 5));
-		writel_relaxed(0x00, csiphy->base + regs->offset + 0x84);
-		writel_relaxed(0x00, csiphy->base + regs->offset + 0x8c);
-		usleep_range(1, 5);
-		writel_relaxed(0x7a, csiphy->base +
-			       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 7));
 	} else {
 		val = CSIPHY_3PH_CMN_CSI_COMMON_CTRL5_CLK_ENABLE;
 		for (i = 0; i < c->num_data; i++)
