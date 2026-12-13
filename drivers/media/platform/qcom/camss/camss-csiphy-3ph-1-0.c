@@ -912,15 +912,6 @@ static const struct csiphy_lane_regs lane_regs_milos_cphy[] = {
 	{0x0a60, 0xa8, 0x00, CSIPHY_DEFAULT_PARAMS},
 	{0x0a84, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
 	{0x0a90, 0x02, 0x00, CSIPHY_DEFAULT_PARAMS},
-	{0x0e94, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
-	{0x0ea0, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
-	{0x0e90, 0x0f, 0x00, CSIPHY_DEFAULT_PARAMS},
-	{0x0e98, 0x08, 0x00, CSIPHY_DEFAULT_PARAMS},
-	{0x0e94, 0x07, 0xd1, CSIPHY_DEFAULT_PARAMS},
-	{0x0094, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
-	{0x00a0, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
-	{0x0090, 0x0f, 0x00, CSIPHY_DEFAULT_PARAMS},
-	{0x0098, 0x08, 0x00, CSIPHY_DEFAULT_PARAMS},
 };
 
 /* 4nm 2PH v 2.1.2 2p5Gbps 4 lane DPHY mode */
@@ -1296,30 +1287,32 @@ static void csiphy_lanes_enable(struct csiphy_device *csiphy,
 					    is_cphy);
 
 	if (is_cphy && csiphy->camss->res->version == CAMSS_MILOS) {
-		writel_relaxed(0x00, csiphy->base + regs->offset + 0x84);
-		writel_relaxed(0x00, csiphy->base + regs->offset + 0x8c);
+		val = 0;
+		for (i = 0; i < c->num_data; i++)
+			val |= BIT(c->data[i].pos * 2 + 1);
+		writel(val, csiphy->base +
+		       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 5));
+
+		writel(0x01, csiphy->base +
+		       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 0));
 		usleep_range(1, 5);
-		writel_relaxed(0x7a, csiphy->base +
-			       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 7));
-		writel_relaxed(CSIPHY_3PH_CMN_CSI_COMMON_CTRL6_COMMON_PWRDN_B,
-			       csiphy->base +
-			       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 6));
-		writel_relaxed(0x01, csiphy->base +
-			       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 0));
-		usleep_range(1, 5);
-		writel_relaxed(0x0e, csiphy->base +
-			       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 0));
-		usleep_range(3048, 3500);
 
 		csiphy_write_lane_regs(csiphy, lane_regs_milos_cphy,
 				       ARRAY_SIZE(lane_regs_milos_cphy),
 				       settle_cnt);
 
-		val = 0;
-		for (i = 0; i < c->num_data; i++)
-			val |= BIT(c->data[i].pos * 2 + 1);
-		writel_relaxed(val, csiphy->base +
-			       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 5));
+		writel(0x00, csiphy->base + regs->offset + 0x84);
+		writel(0x00, csiphy->base + regs->offset + 0x8c);
+		usleep_range(1, 5);
+		writel(0x7a, csiphy->base +
+		       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 7));
+		writel(CSIPHY_3PH_CMN_CSI_COMMON_CTRL6_COMMON_PWRDN_B,
+		       csiphy->base +
+		       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 6));
+
+		writel(0x0e, csiphy->base +
+		       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 0));
+		usleep_range(3048, 3500);
 	} else {
 		val = CSIPHY_3PH_CMN_CSI_COMMON_CTRL5_CLK_ENABLE;
 		for (i = 0; i < c->num_data; i++)
