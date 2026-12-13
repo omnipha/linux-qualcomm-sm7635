@@ -110,15 +110,20 @@ def next_phandles(dts: str, count: int) -> list[str]:
 
 def patch_chosen_and_reserved(dts: str) -> str:
     # /chosen: configure simple-framebuffer over ABL continuous splash at 0xe3940000
-    bootargs_m = re.search(r'(?m)^\t\tbootargs = "[^"]+";\n', dts)
+    bootargs_m = re.search(r'(?m)^\t\tbootargs = "([^"]+)";\n', dts)
     if not bootargs_m:
         raise SystemExit("missing bootargs in /chosen")
+    bootargs = " ".join(
+        tok for tok in bootargs_m.group(1).split()
+        if not tok.startswith("cpufreq.default_governor=")
+    )
     chosen_ph = get_phandle(dts, r'^\tchosen \{$')
     chosen_new = f"""\tchosen {{
 \t\t#address-cells = <0x02>;
 \t\t#size-cells = <0x02>;
 \t\tranges;
-{bootargs_m.group(0)}\t\tstdout-path = "framebuffer0";
+\t\tbootargs = "{bootargs}";
+\t\tstdout-path = "framebuffer0";
 \t\tphandle = <{chosen_ph}>;
 
 \t\tframebuffer@e3940000 {{
@@ -3759,7 +3764,10 @@ def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.P
     new_dtb = b"".join(dtb_parts)
 
     orig_cmd = fields[6].split(b"\x00", 1)[0].decode("ascii")
-    patched_cmd = " ".join(tok for tok in orig_cmd.split() if tok != "nosoftlockup").encode("ascii")
+    patched_cmd = " ".join(
+        tok for tok in orig_cmd.split()
+        if tok != "nosoftlockup" and not tok.startswith("cpufreq.default_governor=")
+    ).encode("ascii")
     if len(patched_cmd) >= 2048:
         raise SystemExit(f"patched vendor cmdline too long ({len(patched_cmd)} B)")
     fields[6] = patched_cmd.ljust(2048, b"\x00")
