@@ -804,6 +804,116 @@ csiphy_lane_regs lane_regs_sm8650[] = {
 	{0x0c10, 0x52, 0x00, CSIPHY_DEFAULT_PARAMS},
 };
 
+/* GEN2 2.2.1 3PH 3 trio CPHY mode (2.5 Gsps datarate + 3PH lane config) */
+static const struct csiphy_lane_regs lane_regs_milos_cphy[] = {
+	{0x0268, 0xf1, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0294, 0x01, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0278, 0x20, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0288, 0x20, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x026c, 0x3d, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x028c, 0x30, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0270, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0274, 0x03, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0668, 0xf1, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0694, 0x01, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0678, 0x20, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0688, 0x20, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x066c, 0x3d, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x068c, 0x30, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0670, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0674, 0x03, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0a68, 0xf1, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0a94, 0x01, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0a78, 0x20, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0a88, 0x20, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0a6c, 0x3d, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0a8c, 0x30, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0a70, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0a74, 0x03, 0x0a, CSIPHY_DEFAULT_PARAMS},
+	{0x020c, 0x22, 0x00, CSIPHY_SETTLE_CNT_LOWER_BYTE},
+	{0x0208, 0x00, 0x00, CSIPHY_SETTLE_CNT_HIGHER_BYTE},
+	{0x0210, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0214, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x060c, 0x22, 0x00, CSIPHY_SETTLE_CNT_LOWER_BYTE},
+	{0x0608, 0x00, 0x00, CSIPHY_SETTLE_CNT_HIGHER_BYTE},
+	{0x0610, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0614, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0a0c, 0x22, 0x00, CSIPHY_SETTLE_CNT_LOWER_BYTE},
+	{0x0a08, 0x00, 0x00, CSIPHY_SETTLE_CNT_HIGHER_BYTE},
+	{0x0a10, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0a14, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+
+	{0x02f4, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x02f8, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x02fc, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x02f0, 0xef, 0xd3, CSIPHY_DEFAULT_PARAMS},
+	{0x06f4, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x06f8, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x06fc, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x06f0, 0xef, 0xd3, CSIPHY_DEFAULT_PARAMS},
+	{0x0af4, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0af8, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0afc, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0af0, 0xef, 0xd3, CSIPHY_DEFAULT_PARAMS},
+	{0x0204, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x02e4, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x02e8, 0x7f, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x02ec, 0x7f, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0218, 0x3e, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x021c, 0x41, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0220, 0x41, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0224, 0x7f, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0228, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x022c, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0264, 0x01, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0244, 0xb2, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0310, 0x35, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x02bc, 0xd0, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0254, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0240, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0260, 0xa8, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0284, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0290, 0x02, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0604, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x06e4, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x06e8, 0x7f, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x06ec, 0x7f, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0618, 0x3e, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x061c, 0x41, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0620, 0x41, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0624, 0x7f, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0628, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x062c, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0664, 0x01, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0644, 0xb2, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0710, 0x35, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x06bc, 0xd0, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0654, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0640, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0660, 0xa8, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0684, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0690, 0x02, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0a04, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0ae4, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0ae8, 0x7f, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0aec, 0x7f, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0a18, 0x3e, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0a1c, 0x41, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0a20, 0x41, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0a24, 0x7f, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0a28, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0a2c, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0a64, 0x01, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0a44, 0xb2, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0b10, 0x35, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0abc, 0xd0, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0a54, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0a40, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0a60, 0xa8, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0a84, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+	{0x0a90, 0x02, 0x00, CSIPHY_DEFAULT_PARAMS},
+};
+
 /* 4nm 2PH v 2.1.2 2p5Gbps 4 lane DPHY mode */
 static const struct
 csiphy_lane_regs lane_regs_x1e80100[] = {
@@ -1000,7 +1110,7 @@ static irqreturn_t csiphy_isr(int irq, void *dev)
  * Return settle count value or 0 if the CSI2 link frequency
  * is not available
  */
-static u8 csiphy_settle_cnt_calc(s64 link_freq, u32 timer_clk_rate)
+static u8 csiphy_settle_cnt_calc(s64 link_freq, u32 timer_clk_rate, bool is_cphy)
 {
 	u32 ui; /* ps */
 	u32 timer_period; /* ps */
@@ -1011,12 +1121,15 @@ static u8 csiphy_settle_cnt_calc(s64 link_freq, u32 timer_clk_rate)
 	if (link_freq <= 0)
 		return 0;
 
+	timer_period = div_u64(1000000000000LL, timer_clk_rate);
+	if (is_cphy)
+		return DIV_ROUND_CLOSEST(113333, timer_period);
+
 	ui = div_u64(1000000000000LL, link_freq);
 	ui /= 2;
 	t_hs_prepare_max = 85000 + 6 * ui;
 	t_hs_settle = t_hs_prepare_max;
 
-	timer_period = div_u64(1000000000000LL, timer_clk_rate);
 	settle_cnt = t_hs_settle / timer_period - 6;
 
 	return settle_cnt;
@@ -1084,17 +1197,20 @@ static void csiphy_gen1_config_lanes(struct csiphy_device *csiphy,
 	writel_relaxed(val, csiphy->base + CSIPHY_3PH_LNn_MISC1(l));
 }
 
-static void csiphy_gen2_config_lanes(struct csiphy_device *csiphy,
-				     u8 settle_cnt)
+static void csiphy_write_lane_regs(struct csiphy_device *csiphy,
+				   const struct csiphy_lane_regs *r,
+				   int array_size, u8 settle_cnt)
 {
-	const struct csiphy_lane_regs *r = csiphy->regs->lane_regs;
-	int i, array_size = csiphy->regs->lane_array_size;
+	int i;
 	u32 val;
 
 	for (i = 0; i < array_size; i++, r++) {
 		switch (r->csiphy_param_type) {
 		case CSIPHY_SETTLE_CNT_LOWER_BYTE:
 			val = settle_cnt & 0xff;
+			break;
+		case CSIPHY_SETTLE_CNT_HIGHER_BYTE:
+			val = 0;
 			break;
 		case CSIPHY_SKEW_CAL:
 			/* TODO: support application of skew from dt flag */
@@ -1109,6 +1225,13 @@ static void csiphy_gen2_config_lanes(struct csiphy_device *csiphy,
 		if (r->delay_us)
 			udelay(r->delay_us);
 	}
+}
+
+static void csiphy_gen2_config_lanes(struct csiphy_device *csiphy,
+				     u8 settle_cnt)
+{
+	csiphy_write_lane_regs(csiphy, csiphy->regs->lane_regs,
+			       csiphy->regs->lane_array_size, settle_cnt);
 }
 
 static u8 csiphy_get_lane_mask(struct csiphy_lanes_cfg *lane_cfg)
@@ -1155,35 +1278,69 @@ static void csiphy_lanes_enable(struct csiphy_device *csiphy,
 {
 	struct csiphy_lanes_cfg *c = &cfg->csi2->lane_cfg;
 	struct csiphy_device_regs *regs = csiphy->regs;
+	bool is_cphy = cfg->csi2->bus_type == V4L2_MBUS_CSI2_CPHY;
 	u8 settle_cnt;
 	u8 val;
 	int i;
 
-	settle_cnt = csiphy_settle_cnt_calc(link_freq, csiphy->timer_clk_rate);
+	settle_cnt = csiphy_settle_cnt_calc(link_freq, csiphy->timer_clk_rate,
+					    is_cphy);
 
-	val = CSIPHY_3PH_CMN_CSI_COMMON_CTRL5_CLK_ENABLE;
-	for (i = 0; i < c->num_data; i++)
-		val |= BIT(c->data[i].pos * 2);
+	if (is_cphy && csiphy->camss->res->version == CAMSS_MILOS) {
+		writel_relaxed(0x00, csiphy->base + regs->offset + 0x84);
+		writel_relaxed(0x00, csiphy->base + regs->offset + 0x8c);
+		usleep_range(1, 5);
+		writel_relaxed(0x7a, csiphy->base +
+			       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 7));
+		writel_relaxed(CSIPHY_3PH_CMN_CSI_COMMON_CTRL6_COMMON_PWRDN_B,
+			       csiphy->base +
+			       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 6));
+		writel_relaxed(0x01, csiphy->base +
+			       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 0));
+		usleep_range(1, 5);
+		writel_relaxed(0x0e, csiphy->base +
+			       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 0));
+		usleep_range(3048, 3500);
 
-	writel_relaxed(val, csiphy->base +
-		       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 5));
+		csiphy_write_lane_regs(csiphy, lane_regs_milos_cphy,
+				       ARRAY_SIZE(lane_regs_milos_cphy),
+				       settle_cnt);
 
-	val = CSIPHY_3PH_CMN_CSI_COMMON_CTRL6_COMMON_PWRDN_B;
-	writel_relaxed(val, csiphy->base +
-		       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 6));
+		val = 0;
+		for (i = 0; i < c->num_data; i++)
+			val |= BIT(c->data[i].pos * 2 + 1);
+		writel_relaxed(val, csiphy->base +
+			       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 5));
+		writel_relaxed(0x00, csiphy->base + regs->offset + 0x84);
+		writel_relaxed(0x00, csiphy->base + regs->offset + 0x8c);
+		usleep_range(1, 5);
+		writel_relaxed(0x7a, csiphy->base +
+			       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 7));
+	} else {
+		val = CSIPHY_3PH_CMN_CSI_COMMON_CTRL5_CLK_ENABLE;
+		for (i = 0; i < c->num_data; i++)
+			val |= BIT(c->data[i].pos * 2);
 
-	val = 0x02;
-	writel_relaxed(val, csiphy->base +
-		       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 7));
+		writel_relaxed(val, csiphy->base +
+			       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 5));
 
-	val = 0x00;
-	writel_relaxed(val, csiphy->base +
-		       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 0));
+		val = CSIPHY_3PH_CMN_CSI_COMMON_CTRL6_COMMON_PWRDN_B;
+		writel_relaxed(val, csiphy->base +
+			       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 6));
 
-	if (csiphy_is_gen2(csiphy->camss->res->version))
-		csiphy_gen2_config_lanes(csiphy, settle_cnt);
-	else
-		csiphy_gen1_config_lanes(csiphy, cfg, settle_cnt);
+		val = 0x02;
+		writel_relaxed(val, csiphy->base +
+			       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 7));
+
+		val = 0x00;
+		writel_relaxed(val, csiphy->base +
+			       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 0));
+
+		if (csiphy_is_gen2(csiphy->camss->res->version))
+			csiphy_gen2_config_lanes(csiphy, settle_cnt);
+		else
+			csiphy_gen1_config_lanes(csiphy, cfg, settle_cnt);
+	}
 
 	/* IRQ_MASK registers - disable all interrupts */
 	for (i = 11; i < 22; i++) {

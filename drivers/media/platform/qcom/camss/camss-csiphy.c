@@ -130,6 +130,19 @@ static u8 csiphy_get_bpp(const struct csiphy_format_info *formats,
 	return formats[0].bpp;
 }
 
+static bool __printf(2, 3)
+csiphy_match_clock_name(const char *clock_name, const char *format, ...)
+{
+	char name[16]; /* csiphyXXX_timer\0 */
+	va_list args;
+
+	va_start(args, format);
+	vsnprintf(name, sizeof(name), format, args);
+	va_end(args);
+
+	return !strcmp(clock_name, name);
+}
+
 /*
  * csiphy_set_clock_rates - Calculate and set clock rates on CSIPHY module
  * @csiphy: CSIPHY device
@@ -137,6 +150,7 @@ static u8 csiphy_get_bpp(const struct csiphy_format_info *formats,
 static int csiphy_set_clock_rates(struct csiphy_device *csiphy)
 {
 	struct device *dev = csiphy->camss->dev;
+	bool has_phy_clk = false;
 	s64 link_freq;
 	int i, j;
 	int ret;
@@ -150,28 +164,48 @@ static int csiphy_set_clock_rates(struct csiphy_device *csiphy)
 		link_freq  = 0;
 
 	for (i = 0; i < csiphy->nclocks; i++) {
+		if (csiphy->rate_set[i] &&
+		    csiphy_match_clock_name(csiphy->clock[i].name,
+					    "csiphy%d", csiphy->id)) {
+			has_phy_clk = true;
+			break;
+		}
+	}
+
+	for (i = 0; i < csiphy->nclocks; i++) {
 		struct camss_clock *clock = &csiphy->clock[i];
 
 		if (csiphy->rate_set[i]) {
+			bool is_timer_clk = csiphy_match_clock_name(clock->name,
+								    "csiphy%d_timer",
+								    csiphy->id);
 			u64 min_rate = link_freq / 4;
 			long round_rate;
 
+			if (csiphy->cfg.csi2->bus_type == V4L2_MBUS_CSI2_CPHY &&
+			    link_freq > 1600000000LL)
+				min_rate = div_u64(link_freq, 7);
+
 			camss_add_clock_margin(&min_rate);
 
-			for (j = 0; j < clock->nfreqs; j++)
-				if (min_rate < clock->freq[j])
-					break;
-
-			if (j == clock->nfreqs) {
-				dev_err(dev,
-					"Pixel clock is too high for CSIPHY\n");
-				return -EINVAL;
-			}
-
-			/* if sensor pixel clock is not available */
-			/* set highest possible CSIPHY clock rate */
-			if (min_rate == 0)
+			if (is_timer_clk && has_phy_clk) {
 				j = clock->nfreqs - 1;
+			} else {
+				for (j = 0; j < clock->nfreqs; j++)
+					if (min_rate < clock->freq[j])
+						break;
+
+				if (j == clock->nfreqs) {
+					dev_err(dev,
+						"Pixel clock is too high for CSIPHY\n");
+					return -EINVAL;
+				}
+
+				/* if sensor pixel clock is not available */
+				/* set highest possible CSIPHY clock rate */
+				if (min_rate == 0)
+					j = clock->nfreqs - 1;
+			}
 
 			round_rate = clk_round_rate(clock->clk, clock->freq[j]);
 			if (round_rate < 0) {
@@ -180,9 +214,10 @@ static int csiphy_set_clock_rates(struct csiphy_device *csiphy)
 				return -EINVAL;
 			}
 
-			csiphy->timer_clk_rate = round_rate;
+			if (is_timer_clk || !has_phy_clk)
+				csiphy->timer_clk_rate = round_rate;
 
-			ret = clk_set_rate(clock->clk, csiphy->timer_clk_rate);
+			ret = clk_set_rate(clock->clk, round_rate);
 			if (ret < 0) {
 				dev_err(dev, "clk set rate failed: %d\n", ret);
 				return ret;
@@ -556,19 +591,6 @@ static int csiphy_init_formats(struct v4l2_subdev *sd,
 	};
 
 	return csiphy_set_format(sd, fh ? fh->state : NULL, &format);
-}
-
-static bool __printf(2, 3)
-csiphy_match_clock_name(const char *clock_name, const char *format, ...)
-{
-	char name[16]; /* csiphyXXX_timer\0 */
-	va_list args;
-
-	va_start(args, format);
-	vsnprintf(name, sizeof(name), format, args);
-	va_end(args);
-
-	return !strcmp(clock_name, name);
 }
 
 /*

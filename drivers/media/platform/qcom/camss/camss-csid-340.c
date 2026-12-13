@@ -81,6 +81,8 @@ static void __csid_configure_rx(struct csid_device *csid, struct csid_phy_config
 		val |= FIELD_PREP(CSI2_RX_CFG0_PHY_NUM_SEL_MASK_MILOS, phy_sel);
 	else
 		val |= FIELD_PREP(CSI2_RX_CFG0_PHY_NUM_SEL_MASK, phy_sel);
+	if (phy->bus_type == V4L2_MBUS_CSI2_CPHY)
+		val |= CSI2_RX_CFG0_PHY_TYPE_SEL;
 	writel_relaxed(val, csid->base + CSID_CSI2_RX_CFG0);
 
 	val = CSI2_RX_CFG1_PACKET_ECC_CORRECTION_EN;
