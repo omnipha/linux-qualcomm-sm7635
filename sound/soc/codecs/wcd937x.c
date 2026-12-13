@@ -2522,8 +2522,6 @@ static int wcd937x_soc_codec_probe(struct snd_soc_component *component)
 	}
 
 	wcd937x_io_init(wcd937x->regmap);
-	if (wcd937x->tx_sdw_dev->id.part_id == 0x110)
-		regmap_write(wcd937x->regmap, WCD937X_DIGITAL_TX_DATA_EDGE_CTL, 0x80);
 	/* Set all interrupts as edge triggered */
 	for (i = 0; i < wcd937x_regmap_irq_chip.num_regs; i++)
 		regmap_write(wcd937x->regmap, (WCD937X_DIGITAL_INTR_LEVEL_0 + i), 0);
@@ -2766,15 +2764,20 @@ static int wcd937x_bind(struct device *dev)
 		goto err_component_unbind;
 	}
 
-	wcd937x->sdw_priv[AIF1_PB] = dev_get_drvdata(wcd937x->rxdev);
-	wcd937x->sdw_priv[AIF1_PB]->wcd937x = wcd937x;
-
 	wcd937x->txdev = of_sdw_find_device_by_node(wcd937x->txnode);
 	if (!wcd937x->txdev) {
 		dev_err(dev, "could not find txslave with matching of node\n");
 		ret = -EINVAL;
 		goto err_put_rxdev;
 	}
+
+	if (dev_to_sdw_dev(wcd937x->txdev)->id.part_id == 0x110) {
+		ret = -ENODEV;
+		goto err_put_txdev;
+	}
+
+	wcd937x->sdw_priv[AIF1_PB] = dev_get_drvdata(wcd937x->rxdev);
+	wcd937x->sdw_priv[AIF1_PB]->wcd937x = wcd937x;
 
 	wcd937x->sdw_priv[AIF1_CAP] = dev_get_drvdata(wcd937x->txdev);
 	wcd937x->sdw_priv[AIF1_CAP]->wcd937x = wcd937x;
