@@ -2870,6 +2870,19 @@ def patch_usb_typec(dts: str) -> str:
     return dts
 
 
+def patch_trng(dts: str) -> str:
+    """Adapt stock qrng@10c3000 for mainline qcom-rng (qcom,milos-trng / qcom,trng) (#34)."""
+    rng_ph = get_phandle(dts, r'^\t{2}qrng@10c3000 \{$')
+    rng_new = f"""\t\trng@10c3000 {{
+\t\t\tcompatible = "qcom,milos-trng", "qcom,trng";
+\t\t\treg = <0x010c3000 0x00001000>;
+\t\t\tphandle = <{rng_ph}>;
+\t\t}};"""
+    dts = replace_node_block(dts, r'^\t{2}qrng@10c3000 \{$', rng_new)
+    dts = dts.replace('"/soc/qrng@10c3000"', '"/soc/rng@10c3000"')
+    return dts
+
+
 def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.Path, out_dtb: pathlib.Path | None) -> None:
     raw = stock_vboot_path.read_bytes()
     stock = lzma.decompress(raw) if stock_vboot_path.suffix == ".xz" else raw
@@ -2931,6 +2944,7 @@ def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.P
         dts = patch_vadc(dts)
         dts = patch_rpmh_stats(dts)
         dts = patch_usb_typec(dts)
+        dts = patch_trng(dts)
 
         patched_dts.write_text(dts)
         subprocess.check_call(["dtc", "-q", "-@", "-I", "dts", "-O", "dtb", "-o", str(patched_dtb), str(patched_dts)])
