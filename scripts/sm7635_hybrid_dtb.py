@@ -2767,6 +2767,109 @@ def patch_rpmh_stats(dts: str) -> str:
     return dts[:start] + sram_blk_new + dts[end:]
 
 
+def patch_usb_typec(dts: str) -> str:
+    """Wire FSA4480 SBU mux, Type-C orientation GPIO / ports, and DWC3 usb-role-switch (#33)."""
+    tlmm_ph = get_phandle(dts, r'^\t\tpinctrl@f100000 \{$')
+    vph_ph = get_phandle(dts, r'^\tregulator-vph-pwr \{$')
+    ph_usb_hs, ph_glink_hs, ph_glink_sbu, ph_fsa_sbu = next_phandles(dts, 4)
+
+    # 1. Switch ssusb@a600000 from hardcoded dr_mode = "peripheral" to usb-role-switch + port@0
+    s_start, s_end = find_node_block(dts, r'^\t{2}ssusb@a600000 \{$')
+    ssusb_blk = dts[s_start:s_end]
+    ssusb_blk, n_dr = re.subn(
+        r'^(\t{3})dr_mode = "peripheral";$',
+        r'\1usb-role-switch;\n\1role-switch-default-mode = "peripheral";',
+        ssusb_blk,
+        count=1,
+        flags=re.M,
+    )
+    if n_dr != 1:
+        raise SystemExit(f'expected dr_mode = "peripheral" in ssusb@a600000, got {n_dr}')
+    ssusb_ports = f"""
+\t\t\tports {{
+\t\t\t\t#address-cells = <0x01>;
+\t\t\t\t#size-cells = <0x00>;
+
+\t\t\t\tport@0 {{
+\t\t\t\t\treg = <0x00>;
+
+\t\t\t\t\tendpoint {{
+\t\t\t\t\t\tremote-endpoint = <{ph_glink_hs}>;
+\t\t\t\t\t\tphandle = <{ph_usb_hs}>;
+\t\t\t\t\t}};
+\t\t\t\t}};
+\t\t\t}};"""
+    if not ssusb_blk.endswith("\n\t\t};"):
+        raise SystemExit("unexpected ssusb@a600000 closing brace")
+    ssusb_blk = ssusb_blk[:-len("\n\t\t};")] + "\n" + ssusb_ports + "\n\t\t};"
+    dts = dts[:s_start] + ssusb_blk + dts[s_end:]
+
+    # 2. Add orientation-gpios = <&tlmm 131 GPIO_ACTIVE_HIGH> and connector@0/ports to /pmic-glink
+    pmic_glink_new = f"""\tpmic-glink {{
+\t\tcompatible = "qcom,milos-pmic-glink", "qcom,sm8550-pmic-glink", "qcom,pmic-glink";
+\t\t#address-cells = <0x01>;
+\t\t#size-cells = <0x00>;
+\t\torientation-gpios = <{tlmm_ph} 0x83 0x00>;
+\t\tstatus = "okay";
+
+\t\tconnector@0 {{
+\t\t\tcompatible = "usb-c-connector";
+\t\t\treg = <0x00>;
+\t\t\tpower-role = "dual";
+\t\t\tdata-role = "dual";
+
+\t\t\tports {{
+\t\t\t\t#address-cells = <0x01>;
+\t\t\t\t#size-cells = <0x00>;
+
+\t\t\t\tport@0 {{
+\t\t\t\t\treg = <0x00>;
+
+\t\t\t\t\tendpoint {{
+\t\t\t\t\t\tremote-endpoint = <{ph_usb_hs}>;
+\t\t\t\t\t\tphandle = <{ph_glink_hs}>;
+\t\t\t\t\t}};
+\t\t\t\t}};
+
+\t\t\t\tport@1 {{
+\t\t\t\t\treg = <0x01>;
+
+\t\t\t\t\tendpoint {{
+\t\t\t\t\t\tremote-endpoint = <{ph_fsa_sbu}>;
+\t\t\t\t\t\tphandle = <{ph_glink_sbu}>;
+\t\t\t\t\t}};
+\t\t\t\t}};
+\t\t\t}};
+\t\t}};
+\t}};"""
+    dts = replace_node_block(dts, r'^\tpmic-glink \{$', pmic_glink_new)
+
+    # 3. Wire typec-mux@42 (fcs,fsa4480) under i2c@880000
+    i_start, i_end = find_node_block(dts, r'^\t{3}i2c@880000 \{$')
+    i2c7_blk = dts[i_start:i_end]
+    fsa_node = f"""\t\t\t\ttypec-mux@42 {{
+\t\t\t\t\tcompatible = "fcs,fsa4480";
+\t\t\t\t\treg = <0x42>;
+\t\t\t\t\tvcc-supply = <{vph_ph}>;
+\t\t\t\t\tmode-switch;
+\t\t\t\t\torientation-switch;
+
+\t\t\t\t\tport {{
+
+\t\t\t\t\t\tendpoint {{
+\t\t\t\t\t\t\tremote-endpoint = <{ph_glink_sbu}>;
+\t\t\t\t\t\t\tphandle = <{ph_fsa_sbu}>;
+\t\t\t\t\t\t}};
+\t\t\t\t\t}};
+\t\t\t\t}};"""
+    if not i2c7_blk.endswith("\n\t\t\t};"):
+        raise SystemExit("unexpected i2c@880000 closing brace")
+    i2c7_blk = i2c7_blk[:-len("\n\t\t\t};")] + "\n\n" + fsa_node + "\n\t\t\t};"
+    dts = dts[:i_start] + i2c7_blk + dts[i_end:]
+
+    return dts
+
+
 def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.Path, out_dtb: pathlib.Path | None) -> None:
     raw = stock_vboot_path.read_bytes()
     stock = lzma.decompress(raw) if stock_vboot_path.suffix == ".xz" else raw
@@ -2827,6 +2930,7 @@ def build_hybrid_vendor_boot(stock_vboot_path: pathlib.Path, out_path: pathlib.P
         dts = patch_ipa(dts)
         dts = patch_vadc(dts)
         dts = patch_rpmh_stats(dts)
+        dts = patch_usb_typec(dts)
 
         patched_dts.write_text(dts)
         subprocess.check_call(["dtc", "-q", "-@", "-I", "dts", "-O", "dtb", "-o", str(patched_dtb), str(patched_dts)])
