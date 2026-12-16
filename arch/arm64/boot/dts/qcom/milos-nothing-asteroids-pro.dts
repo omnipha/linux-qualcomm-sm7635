@@ -29,6 +29,11 @@
 		ranges;
 
 		stdout-path = "framebuffer0";
+		/*
+		 * Keep pd_ignore_unused explicit on mb003 (#44, #46): without it,
+		 * PM genpd disables unused power domains before modular remoteproc
+		 * and display drivers bind.
+		 */
 		bootargs = "earlycon=tty0 console=tty0 console=ttyGS0 ignore_loglevel loglevel=8 printk.time=1 clk_ignore_unused pd_ignore_unused oops=panic panic=60 sm7635_watchdog=600";
 
 		/*
@@ -225,6 +230,27 @@
 		input-enable;
 	};
 
+	cam_mclk0_default: cam-mclk0-default-state {
+		pins = "gpio83";
+		function = "cam_mclk";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_mclk1_default: cam-mclk1-default-state {
+		pins = "gpio84";
+		function = "cam_mclk";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_mclk2_default: cam-mclk2-default-state {
+		pins = "gpio85";
+		function = "cam_mclk";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
 	cam_mclk3_default: cam-mclk3-default-state {
 		pins = "gpio86";
 		function = "cam_mclk";
@@ -284,22 +310,21 @@
 };
 
 /*
- * Force peripheral-mode USB 2.0 High-Speed so DWC3 binds directly in gadget
- * mode during early initramfs without waiting for ADSP/pmic-glink.
+ * Ported from hybrid DTB (#33, #46): keep maximum-speed = "high-speed" (HW is
+ * USB 2.0 only) and switch DWC3 from hardcoded dr_mode = "peripheral" to
+ * pmic-glink usb-role-switch (inheriting remote-endpoint = <&pmic_glink_hs_in>
+ * from milos-nothing-asteroids.dts).
  */
 &usb_1 {
-	dr_mode = "peripheral";
 	maximum-speed = "high-speed";
-	/delete-property/ usb-role-switch;
-};
-
-&usb_1_dwc3_hs {
-	/delete-property/ remote-endpoint;
+	usb-role-switch;
+	role-switch-default-mode = "peripheral";
 };
 
 /*
- * Temporary/bring-up diagnostic: skip qcom_icc_rpmh_configure_qos() MMIO writes
- * while keeping all interconnect providers and BCM voters active.
+ * Explicit standalone-DTB bring-up guard (#46): delete NoC reg properties so
+ * qcom_icc_rpmh_configure_qos() skips QoS MMIO writes while keeping all
+ * interconnect providers and BCM voters active.
  */
 &aggre1_noc { /delete-property/ reg; };
 &aggre2_noc { /delete-property/ reg; };
@@ -342,6 +367,19 @@
 
 &remoteproc_adsp {
 	firmware-name = "adsp.mdt", "adsp_dtb.mdt";
+	status = "okay";
+};
+
+&remoteproc_cdsp {
+	firmware-name = "cdsp.mdt", "cdsp_dtb.mdt";
+};
+
+&ipa {
+	memory-region = <&ipa_fw_mem>;
+	status = "okay";
+};
+
+&iris {
 	status = "okay";
 };
 
@@ -444,13 +482,61 @@
 	};
 };
 
+&swr1 {
+	status = "okay";
+
+	wcd9378_rx: codec@0,4 {
+		compatible = "sdw20217011000";
+		reg = <0 4>;
+		qcom,rx-port-mapping = <1 2 3 4 5>;
+		qcom,rx-channel-mapping = /bits/ 8 <1 2 1 1 2 1 1 2>;
+	};
+};
+
+&swr2 {
+	status = "okay";
+
+	wcd9378_tx: codec@0,3 {
+		compatible = "sdw20217011000";
+		reg = <0 3>;
+		qcom,tx-port-mapping = <1 2 3 2 3>;
+		qcom,tx-channel-mapping = /bits/ 8 <1 1 1 1 2 3 3 4 1 2>;
+	};
+};
+
 / {
+	wcd9378: audio-codec {
+		compatible = "qcom,wcd9378-codec";
+		reset-gpios = <&tlmm 162 GPIO_ACTIVE_LOW>;
+
+		vdd-buck-supply = <&vreg_l8b>;
+		vdd-rxtx-supply = <&vreg_l7b>;
+		vdd-io-supply = <&vreg_l7b>;
+		vdd-mic-bias-supply = <&vreg_bob>;
+
+		qcom,micbias1-microvolt = <2750000>;
+		qcom,micbias2-microvolt = <2700000>;
+		qcom,micbias3-microvolt = <2750000>;
+
+		qcom,rx-device = <&wcd9378_rx>;
+		qcom,tx-device = <&wcd9378_tx>;
+
+		#sound-dai-cells = <1>;
+	};
+
 	sound {
 		compatible = "nothing,asteroids-pro-sndcard";
 		model = "nothing-asteroids-pro";
 
 		pinctrl-0 = <&i2s0_active>;
 		pinctrl-names = "default";
+
+		audio-routing = "AMIC1", "MIC BIAS1",
+				"AMIC2", "MIC BIAS2",
+				"AMIC3", "MIC BIAS3",
+				"TX SWR_INPUT0", "ADC1_OUTPUT",
+				"TX SWR_INPUT4", "ADC2_OUTPUT",
+				"TX SWR_INPUT8", "ADC3_OUTPUT";
 
 		pri-mi2s-playback-dai-link {
 			link-name = "Primary MI2S Playback";
@@ -465,6 +551,54 @@
 
 			codec {
 				sound-dai = <&tfa9873_l>, <&tfa9873_r>;
+			};
+		};
+
+		wcd-playback-dai-link {
+			link-name = "WCD Playback";
+
+			cpu {
+				sound-dai = <&q6apmbedai RX_CODEC_DMA_RX_0>;
+			};
+
+			platform {
+				sound-dai = <&q6apm>;
+			};
+
+			codec {
+				sound-dai = <&wcd9378 0>, <&swr1 0>, <&lpass_rxmacro 0>;
+			};
+		};
+
+		wcd-capture-dai-link {
+			link-name = "WCD Capture";
+
+			cpu {
+				sound-dai = <&q6apmbedai TX_CODEC_DMA_TX_3>;
+			};
+
+			platform {
+				sound-dai = <&q6apm>;
+			};
+
+			codec {
+				sound-dai = <&wcd9378 1>, <&swr2 0>, <&lpass_txmacro 0>;
+			};
+		};
+
+		va-dai-link {
+			link-name = "VA Capture";
+
+			cpu {
+				sound-dai = <&q6apmbedai VA_CODEC_DMA_TX_0>;
+			};
+
+			platform {
+				sound-dai = <&q6apm>;
+			};
+
+			codec {
+				sound-dai = <&lpass_vamacro 0>;
 			};
 		};
 	};
@@ -513,44 +647,45 @@
 		regulators {
 			WL_LDO1: WL_LDO1 {
 				regulator-name = "WL_LDO1";
-				regulator-min-microvolt = <1000000>;
-				regulator-max-microvolt = <2048000>;
+				regulator-min-microvolt = <1048000>;
+				regulator-max-microvolt = <1048000>;
 			};
 
 			WL_LDO2: WL_LDO2 {
 				regulator-name = "WL_LDO2";
-				regulator-min-microvolt = <1000000>;
-				regulator-max-microvolt = <2048000>;
+				regulator-min-microvolt = <1056000>;
+				regulator-max-microvolt = <1056000>;
 			};
 
 			WL_LDO3: WL_LDO3 {
 				regulator-name = "WL_LDO3";
-				regulator-min-microvolt = <1500000>;
-				regulator-max-microvolt = <2804000>;
+				regulator-min-microvolt = <2204000>;
+				regulator-max-microvolt = <2204000>;
 			};
 
 			WL_LDO4: WL_LDO4 {
 				regulator-name = "WL_LDO4";
 				regulator-min-microvolt = <1804000>;
 				regulator-max-microvolt = <1804000>;
+				regulator-always-on;
 			};
 
 			WL_LDO5: WL_LDO5 {
 				regulator-name = "WL_LDO5";
-				regulator-min-microvolt = <1500000>;
-				regulator-max-microvolt = <2804000>;
+				regulator-min-microvolt = <3100000>;
+				regulator-max-microvolt = <3100000>;
 			};
 
 			WL_LDO6: WL_LDO6 {
 				regulator-name = "WL_LDO6";
-				regulator-min-microvolt = <1500000>;
-				regulator-max-microvolt = <2804000>;
+				regulator-min-microvolt = <3004000>;
+				regulator-max-microvolt = <3004000>;
 			};
 
 			WL_LDO7: WL_LDO7 {
 				regulator-name = "WL_LDO7";
-				regulator-min-microvolt = <1500000>;
-				regulator-max-microvolt = <3100000>;
+				regulator-min-microvolt = <2804000>;
+				regulator-max-microvolt = <2804000>;
 			};
 		};
 	};
@@ -569,7 +704,7 @@
 			WL_LDO1_j: WL_LDO1_j {
 				regulator-name = "WL_LDO1_j";
 				regulator-min-microvolt = <1000000>;
-				regulator-max-microvolt = <2048000>;
+				regulator-max-microvolt = <1000000>;
 			};
 
 			WL_LDO2_j: WL_LDO2_j {
@@ -580,7 +715,7 @@
 
 			WL_LDO3_j: WL_LDO3_j {
 				regulator-name = "WL_LDO3_j";
-				regulator-min-microvolt = <1500000>;
+				regulator-min-microvolt = <2804000>;
 				regulator-max-microvolt = <2804000>;
 			};
 
@@ -592,7 +727,7 @@
 
 			WL_LDO5_j: WL_LDO5_j {
 				regulator-name = "WL_LDO5_j";
-				regulator-min-microvolt = <1500000>;
+				regulator-min-microvolt = <2804000>;
 				regulator-max-microvolt = <2804000>;
 			};
 
@@ -611,11 +746,442 @@
 	};
 };
 
-&cci1 {
-	pinctrl-0 = <&cci1_1_default>;
-	pinctrl-1 = <&cci1_1_sleep>;
-	pinctrl-names = "default", "sleep";
+&pmk8550_vadc {
+	channel@44 {
+		reg = <ADC5_GEN3_AMUX1_THM_100K_PU(0)>;
+		label = "pmk8550_xo_therm";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		qcom,pre-scaling = <1 1>;
+		qcom,adc-tm;
+	};
+
+	channel@103 {
+		reg = <ADC5_GEN3_DIE_TEMP(1)>;
+		label = "pmxr2230_die_temp";
+		qcom,pre-scaling = <1 1>;
+	};
+
+	channel@144 {
+		reg = <ADC5_GEN3_AMUX1_THM_100K_PU(1)>;
+		label = "pmxr2230_sys_therm_2";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		qcom,pre-scaling = <1 1>;
+		qcom,adc-tm;
+	};
+
+	channel@145 {
+		reg = <ADC5_GEN3_AMUX2_THM_100K_PU(1)>;
+		label = "pmxr2230_sys_therm_4";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		qcom,pre-scaling = <1 1>;
+		qcom,adc-tm;
+	};
+
+	channel@146 {
+		reg = <ADC5_GEN3_AMUX3_THM_100K_PU(1)>;
+		label = "pmxr2230_sys_therm_5";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		qcom,pre-scaling = <1 1>;
+		qcom,adc-tm;
+	};
+
+	channel@147 {
+		reg = <ADC5_GEN3_AMUX4_THM_100K_PU(1)>;
+		label = "pmxr2230_sys_therm_3";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		qcom,pre-scaling = <1 1>;
+		qcom,adc-tm;
+	};
+
+	channel@148 {
+		reg = <ADC5_GEN3_AMUX5_THM_100K_PU(1)>;
+		label = "pmxr2230_sys_therm_1";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		qcom,pre-scaling = <1 1>;
+		qcom,adc-tm;
+	};
+
+	channel@14a {
+		reg = <ADC5_GEN3_AMUX1_GPIO_100K_PU(1)>;
+		label = "pm7550_sys_therm_12";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		qcom,pre-scaling = <1 1>;
+		qcom,adc-tm;
+	};
+
+	channel@14c {
+		reg = <ADC5_GEN3_AMUX3_GPIO_100K_PU(1)>;
+		label = "pmxr2230_sys_therm_6";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		qcom,pre-scaling = <1 1>;
+		qcom,adc-tm;
+	};
+
+	channel@14d {
+		reg = <ADC5_GEN3_AMUX4_GPIO_100K_PU(1)>;
+		label = "pm7550_sys_therm_14";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		qcom,pre-scaling = <1 1>;
+		qcom,adc-tm;
+	};
+
+	channel@18e {
+		reg = <ADC5_GEN3_VPH_PWR(1)>;
+		label = "pmxr2230_vph_pwr";
+		qcom,pre-scaling = <1 3>;
+	};
+
+	channel@203 {
+		reg = <ADC5_GEN3_DIE_TEMP(2)>;
+		label = "pm8550vs_c_die_temp";
+		qcom,pre-scaling = <1 1>;
+	};
+
+	channel@503 {
+		reg = <ADC5_GEN3_DIE_TEMP(5)>;
+		label = "pm8550ve_die_temp";
+		qcom,pre-scaling = <1 1>;
+	};
+
+	channel@700 {
+		reg = <ADC5_GEN3_REF_GND(PMIV0104_SID)>;
+		label = "pm8550b_offset_ref";
+		qcom,pre-scaling = <1 1>;
+	};
+
+	channel@701 {
+		reg = <ADC5_GEN3_1P25VREF(PMIV0104_SID)>;
+		label = "pm8550b_vref_1p25";
+		qcom,pre-scaling = <1 1>;
+	};
+
+	channel@703 {
+		reg = <ADC5_GEN3_DIE_TEMP(PMIV0104_SID)>;
+		label = "pm8550b_die_temp";
+		qcom,pre-scaling = <1 1>;
+	};
+
+	channel@74b {
+		reg = <ADC5_GEN3_AMUX2_GPIO_100K_PU(PMIV0104_SID)>;
+		label = "pmiv0104_sys_therm_9";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		qcom,pre-scaling = <1 1>;
+		qcom,adc-tm;
+	};
+
+	channel@74d {
+		reg = <ADC5_GEN3_AMUX4_GPIO_100K_PU(PMIV0104_SID)>;
+		label = "pmiv0104_sys_therm_11";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		qcom,pre-scaling = <1 1>;
+		qcom,adc-tm;
+	};
+
+	channel@78e {
+		reg = <ADC5_GEN3_VPH_PWR(PMIV0104_SID)>;
+		label = "pm8550b_vph_pwr";
+		qcom,pre-scaling = <1 3>;
+	};
+
+	channel@78f {
+		reg = <ADC5_GEN3_VBAT_SNS_QBG(PMIV0104_SID)>;
+		label = "pm8550b_vbat_sns_qbg";
+		qcom,pre-scaling = <1 3>;
+	};
+};
+
+/ {
+	thermal-zones {
+		xo-thermal {
+			thermal-sensors = <&pmk8550_vadc ADC5_GEN3_AMUX1_THM_100K_PU(0)>;
+
+			trips {
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		ltepa-thermal {
+			thermal-sensors = <&pmk8550_vadc ADC5_GEN3_AMUX5_THM_100K_PU(1)>;
+
+			trips {
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		gsmpa-thermal {
+			thermal-sensors = <&pmk8550_vadc ADC5_GEN3_AMUX1_THM_100K_PU(1)>;
+
+			trips {
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		wifi-thermal {
+			thermal-sensors = <&pmk8550_vadc ADC5_GEN3_AMUX4_THM_100K_PU(1)>;
+
+			trips {
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		ap-thermal {
+			thermal-sensors = <&pmk8550_vadc ADC5_GEN3_AMUX2_THM_100K_PU(1)>;
+
+			trips {
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		nrpa-thermal {
+			thermal-sensors = <&pmk8550_vadc ADC5_GEN3_AMUX3_THM_100K_PU(1)>;
+
+			trips {
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		cam-thermal {
+			thermal-sensors = <&pmk8550_vadc ADC5_GEN3_AMUX3_GPIO_100K_PU(1)>;
+
+			trips {
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		board-thermal {
+			thermal-sensors = <&pmk8550_vadc ADC5_GEN3_AMUX1_GPIO_100K_PU(1)>;
+
+			trips {
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		uhbpa-thermal {
+			thermal-sensors = <&pmk8550_vadc ADC5_GEN3_AMUX4_GPIO_100K_PU(1)>;
+
+			trips {
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		usb2-thermal {
+			thermal-sensors = <&pmk8550_vadc ADC5_GEN3_AMUX2_GPIO_100K_PU(PMIV0104_SID)>;
+
+			trips {
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		flash-thermal {
+			thermal-sensors = <&pmk8550_vadc ADC5_GEN3_AMUX4_GPIO_100K_PU(PMIV0104_SID)>;
+
+			trips {
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+	};
+};
+
+&cci0 {
 	status = "okay";
+};
+
+&cci0_i2c0 {
+	s5kgnj: camera@10 {
+		compatible = "samsung,s5kgnj";
+		reg = <0x10>;
+
+		clocks = <&camcc CAM_CC_MCLK0_CLK>;
+		assigned-clocks = <&camcc CAM_CC_MCLK0_CLK>;
+		assigned-clock-rates = <19200000>;
+
+		pinctrl-0 = <&cam_mclk0_default>;
+		pinctrl-names = "default";
+
+		reset-gpios = <&tlmm 40 GPIO_ACTIVE_LOW>;
+
+		afvdd-supply = <&WL_LDO6>;
+		vdda-supply = <&WL_LDO3>;
+		vddd-supply = <&WL_LDO1>;
+		vddio-supply = <&WL_LDO4>;
+		lens-focus = <&aw86016>;
+
+		orientation = <1>;
+		rotation = <90>;
+
+		port {
+			s5kgnj_ep: endpoint {
+				bus-type = <1>;
+				data-lanes = <1 2 3>;
+				link-frequencies = /bits/ 64 <1219200000>;
+				remote-endpoint = <&csiphy0_ep>;
+			};
+		};
+	};
+
+	eeprom@50 {
+		compatible = "atmel,24c64";
+		reg = <0x50>;
+		pagesize = <32>;
+		read-only;
+		vcc-supply = <&WL_LDO4>;
+		label = "cam-eeprom-wide";
+	};
+
+	aw86016: vcm@c {
+		compatible = "awinic,aw86016";
+		reg = <0x0c>;
+		vdd-supply = <&WL_LDO5>;
+		vio-supply = <&WL_LDO4>;
+	};
+};
+
+&cci0_i2c1 {
+	s5kjn1: camera@3d {
+		compatible = "samsung,s5kjn1";
+		reg = <0x3d>;
+
+		clocks = <&camcc CAM_CC_MCLK1_CLK>;
+		assigned-clocks = <&camcc CAM_CC_MCLK1_CLK>;
+		assigned-clock-rates = <24000000>;
+
+		pinctrl-0 = <&cam_mclk1_default>;
+		pinctrl-names = "default";
+
+		reset-gpios = <&tlmm 41 GPIO_ACTIVE_LOW>;
+
+		vdda-supply = <&WL_LDO7>;
+		vddd-supply = <&WL_LDO2>;
+		vddio-supply = <&WL_LDO4>;
+
+		orientation = <0>;
+		rotation = <270>;
+
+		port {
+			s5kjn1_ep: endpoint {
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <700000000>;
+				remote-endpoint = <&csiphy1_ep>;
+			};
+		};
+	};
+
+	eeprom@52 {
+		compatible = "atmel,24c64";
+		reg = <0x52>;
+		pagesize = <32>;
+		read-only;
+		vcc-supply = <&WL_LDO4>;
+		label = "cam-eeprom-front";
+	};
+};
+
+&cci1 {
+	status = "okay";
+};
+
+&cci1_i2c0 {
+	imx882: camera@29 {
+		compatible = "sony,imx882";
+		reg = <0x29>;
+
+		clocks = <&camcc CAM_CC_MCLK2_CLK>;
+		assigned-clocks = <&camcc CAM_CC_MCLK2_CLK>;
+		assigned-clock-rates = <19200000>;
+
+		pinctrl-0 = <&cam_mclk2_default>;
+		pinctrl-names = "default";
+
+		reset-gpios = <&tlmm 42 GPIO_ACTIVE_LOW>;
+
+		avdd-supply = <&WL_LDO3_j>;
+		dvdd-supply = <&WL_LDO1_j>;
+		dovdd-supply = <&WL_LDO4>;
+		lens-focus = <&ak7316>;
+
+		orientation = <1>;
+		rotation = <90>;
+
+		port {
+			imx882_ep: endpoint {
+				bus-type = <1>;
+				data-lanes = <1 2 3>;
+				link-frequencies = /bits/ 64 <1020800000>;
+				remote-endpoint = <&csiphy2_ep>;
+			};
+		};
+	};
+
+	eeprom@51 {
+		compatible = "atmel,24c64";
+		reg = <0x51>;
+		pagesize = <32>;
+		read-only;
+		vcc-supply = <&WL_LDO4>;
+		label = "cam-eeprom-tele";
+	};
+
+	ak7316: vcm@74 {
+		compatible = "asahi-kasei,ak7316";
+		reg = <0x74>;
+		vdd-supply = <&WL_LDO5_j>;
+		vio-supply = <&WL_LDO4>;
+	};
 };
 
 &cci1_i2c1 {
@@ -643,6 +1209,15 @@
 				remote-endpoint = <&csiphy3_ep>;
 			};
 		};
+	};
+
+	eeprom@53 {
+		compatible = "atmel,24c64";
+		reg = <0x53>;
+		pagesize = <32>;
+		read-only;
+		vcc-supply = <&WL_LDO4>;
+		label = "cam-eeprom-uw";
 	};
 };
 
@@ -762,6 +1337,36 @@
 		ports {
 			#address-cells = <1>;
 			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+
+				csiphy0_ep: endpoint {
+					bus-type = <1>;
+					data-lanes = <0 1 2>;
+					remote-endpoint = <&s5kgnj_ep>;
+				};
+			};
+
+			port@1 {
+				reg = <1>;
+
+				csiphy1_ep: endpoint {
+					clock-lanes = <7>;
+					data-lanes = <0 1 2 3>;
+					remote-endpoint = <&s5kjn1_ep>;
+				};
+			};
+
+			port@2 {
+				reg = <2>;
+
+				csiphy2_ep: endpoint {
+					bus-type = <1>;
+					data-lanes = <0 1 2>;
+					remote-endpoint = <&imx882_ep>;
+				};
+			};
 
 			port@3 {
 				reg = <3>;
