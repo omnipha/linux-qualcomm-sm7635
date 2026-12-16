@@ -438,6 +438,8 @@
 
 		touchscreen-size-x = <1080>;
 		touchscreen-size-y = <2392>;
+		touchscreen-x-mm = <71>;
+		touchscreen-y-mm = <157>;
 		focaltech,max-touch-number = <10>;
 	};
 };

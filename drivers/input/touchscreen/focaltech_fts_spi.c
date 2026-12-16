@@ -316,6 +316,23 @@ static void fts_report_slot(struct fts_fts_ts *ts, u8 id, u8 event,
 	}
 }
 
+static void fts_release_stale_slots(struct fts_fts_ts *ts, u16 seen_active)
+{
+	u16 stale = ts->active_slots & ~seen_active;
+	unsigned int i;
+
+	if (!stale)
+		return;
+
+	for (i = 0; i < ts->max_touches; i++) {
+		if (stale & BIT(i)) {
+			input_mt_slot(ts->input, i);
+			input_mt_report_slot_state(ts->input, MT_TOOL_FINGER, false);
+		}
+	}
+	ts->active_slots &= seen_active;
+}
+
 static void fts_parse_and_report_std(struct fts_fts_ts *ts)
 {
 	const u8 *buf = ts->pnt_buf;
@@ -351,16 +368,8 @@ static void fts_parse_and_report_std(struct fts_fts_ts *ts)
 			seen_active |= BIT(id);
 	}
 
-	/* Ensure no ghost slots linger if controller reports 0 active points */
-	if (point_num == 0 && ts->active_slots) {
-		for (i = 0; i < ts->max_touches; i++) {
-			if ((ts->active_slots & BIT(i)) && !(seen_active & BIT(i))) {
-				input_mt_slot(ts->input, i);
-				input_mt_report_slot_state(ts->input, MT_TOOL_FINGER, false);
-				ts->active_slots &= ~BIT(i);
-			}
-		}
-	}
+	/* Release any slots missing from this frame (e.g. silent lift) */
+	fts_release_stale_slots(ts, seen_active);
 
 	input_mt_sync_frame(ts->input);
 	input_sync(ts->input);
@@ -390,15 +399,7 @@ static void fts_parse_and_report_pv2(struct fts_fts_ts *ts)
 			seen_active |= BIT(id);
 	}
 
-	if (count == 0 && ts->active_slots) {
-		for (i = 0; i < ts->max_touches; i++) {
-			if ((ts->active_slots & BIT(i)) && !(seen_active & BIT(i))) {
-				input_mt_slot(ts->input, i);
-				input_mt_report_slot_state(ts->input, MT_TOOL_FINGER, false);
-				ts->active_slots &= ~BIT(i);
-			}
-		}
-	}
+	fts_release_stale_slots(ts, seen_active);
 
 	input_mt_sync_frame(ts->input);
 	input_sync(ts->input);
@@ -571,6 +572,26 @@ static int fts_fts_probe(struct spi_device *spi)
 	input_set_abs_params(input, ABS_MT_PRESSURE, 0, 255, 0, 0);
 
 	touchscreen_parse_properties(input, true, &ts->prop);
+
+	{
+		u32 x_mm = 0, y_mm = 0;
+
+		if (!device_property_read_u32(dev, "touchscreen-x-mm", &x_mm) &&
+		    !device_property_read_u32(dev, "touchscreen-y-mm", &y_mm) &&
+		    x_mm > 0 && y_mm > 0) {
+			u32 phys_x = ts->prop.swap_x_y ? y_mm : x_mm;
+			u32 phys_y = ts->prop.swap_x_y ? x_mm : y_mm;
+			u32 span_x = input_abs_get_max(input, ABS_MT_POSITION_X) -
+				     input_abs_get_min(input, ABS_MT_POSITION_X) + 1;
+			u32 span_y = input_abs_get_max(input, ABS_MT_POSITION_Y) -
+				     input_abs_get_min(input, ABS_MT_POSITION_Y) + 1;
+
+			input_abs_set_res(input, ABS_MT_POSITION_X,
+					  DIV_ROUND_CLOSEST(span_x, phys_x));
+			input_abs_set_res(input, ABS_MT_POSITION_Y,
+					  DIV_ROUND_CLOSEST(span_y, phys_y));
+		}
+	}
 
 	ret = input_mt_init_slots(input, ts->max_touches, INPUT_MT_DIRECT);
 	if (ret)

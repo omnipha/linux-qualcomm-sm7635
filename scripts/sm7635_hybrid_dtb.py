@@ -1535,6 +1535,8 @@ def patch_touch(dts: str) -> str:
 \t\t\t\t\tvddio-supply = <{l11b_ph}>;
 \t\t\t\t\ttouchscreen-size-x = <0x438>;
 \t\t\t\t\ttouchscreen-size-y = <0x958>;
+\t\t\t\t\ttouchscreen-x-mm = <0x47>;
+\t\t\t\t\ttouchscreen-y-mm = <0x9d>;
 \t\t\t\t\tfocaltech,max-touch-number = <0x0a>;
 \t\t\t\t}};
 \t\t\t}};
