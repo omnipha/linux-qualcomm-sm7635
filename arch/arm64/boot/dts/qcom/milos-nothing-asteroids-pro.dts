@@ -257,6 +257,21 @@
 		drive-strength = <2>;
 		bias-disable;
 	};
+
+	haptic_rst_default: haptic-rst-default-state {
+		pins = "gpio138";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+		output-high;
+	};
+
+	haptic_irq_default: haptic-irq-default-state {
+		pins = "gpio143";
+		function = "gpio";
+		bias-pull-up;
+		input-enable;
+	};
 };
 
 &mdss {
@@ -449,6 +464,22 @@
 
 &i2c8 {
 	status = "okay";
+
+	haptic@5f {
+		compatible = "ics,rt6010", "ics,haptic_rt";
+		reg = <0x5f>;
+
+		interrupt-parent = <&tlmm>;
+		interrupts = <143 IRQ_TYPE_LEVEL_LOW>;
+		reset-gpios = <&tlmm 138 GPIO_ACTIVE_LOW>;
+
+		pinctrl-0 = <&haptic_rst_default>, <&haptic_irq_default>;
+		pinctrl-names = "default";
+
+		ics,f0-decihz = <1700>;
+		ics,boost-microvolt = <8500000>;
+		ics,max-gain = <0x80>;
+	};
 };
 
 &i2c13 {

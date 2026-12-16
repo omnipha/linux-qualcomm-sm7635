@@ -2729,7 +2729,8 @@ def patch_nfc(dts: str) -> str:
 
 
 def patch_i2c8(dts: str) -> str:
-    """Enable i2c@884000 (i2c8) for AAC RichTap RT6010 haptic controller @ 0x5f."""
+    """Enable i2c@884000 (i2c8) and wire AAC RichTap RT6010 haptic controller @ 0x5f."""
+    tlmm_ph = get_phandle(dts, r'^\t\tpinctrl@f100000 \{$')
     gcc_ph = get_phandle(dts, r'^\t\tclock-controller@100000 \{$')
     clk_virt_ph = get_phandle(dts, r'^\t\tinterconnect@0 \{$')
     mc_virt_ph = get_phandle(dts, r'^\t\tinterconnect@1 \{$')
@@ -2737,7 +2738,7 @@ def patch_i2c8(dts: str) -> str:
     aggre1_noc_ph = get_phandle(dts, r'^\t\tinterconnect@16E0000 \{$')
     gem_noc_ph = get_phandle(dts, r'^\t\tinterconnect@24100000 \{$')
     gpi1_ph = get_phandle(dts, r'^\t\tdma-controller@800000 \{$')
-    (ph_i2c8_dc,) = next_phandles(dts, 1)
+    (ph_i2c8_dc, ph_hap_rst, ph_hap_irq) = next_phandles(dts, 3)
 
     anchor_re = r'(\t\t\tqup-i2c1-data-clk-state \{\n[\s\S]*?\t\t\t\};)'
     pinctrl_extra = f"""\\1
@@ -2748,6 +2749,23 @@ def patch_i2c8(dts: str) -> str:
 \t\t\t\tdrive-strength = <0x02>;
 \t\t\t\tbias-pull-up;
 \t\t\t\tphandle = <{ph_i2c8_dc}>;
+\t\t\t}};
+
+\t\t\thaptic-rst-default-state {{
+\t\t\t\tpins = "gpio138";
+\t\t\t\tfunction = "gpio";
+\t\t\t\tdrive-strength = <0x02>;
+\t\t\t\tbias-disable;
+\t\t\t\toutput-high;
+\t\t\t\tphandle = <{ph_hap_rst}>;
+\t\t\t}};
+
+\t\t\thaptic-irq-default-state {{
+\t\t\t\tpins = "gpio143";
+\t\t\t\tfunction = "gpio";
+\t\t\t\tbias-pull-up;
+\t\t\t\tinput-enable;
+\t\t\t\tphandle = <{ph_hap_irq}>;
 \t\t\t}};"""
     dts, n = re.subn(anchor_re, pinctrl_extra, dts, count=1, flags=re.M)
     if n != 1:
@@ -2768,6 +2786,19 @@ def patch_i2c8(dts: str) -> str:
 \t\t\t\t#address-cells = <0x01>;
 \t\t\t\t#size-cells = <0x00>;
 \t\t\t\tstatus = "okay";
+
+\t\t\t\thaptic@5f {{
+\t\t\t\t\tcompatible = "ics,rt6010", "ics,haptic_rt";
+\t\t\t\t\treg = <0x5f>;
+\t\t\t\t\tinterrupt-parent = <{tlmm_ph}>;
+\t\t\t\t\tinterrupts = <0x8f 0x08>;
+\t\t\t\t\treset-gpios = <{tlmm_ph} 0x8a 0x01>;
+\t\t\t\t\tpinctrl-0 = <{ph_hap_rst} {ph_hap_irq}>;
+\t\t\t\t\tpinctrl-names = "default";
+\t\t\t\t\tics,f0-decihz = <0x6a4>;
+\t\t\t\t\tics,boost-microvolt = <0x81b320>;
+\t\t\t\t\tics,max-gain = <0x80>;
+\t\t\t\t}};
 \t\t\t}};
 
 """
