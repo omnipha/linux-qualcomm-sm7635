@@ -285,6 +285,7 @@ struct tx_macro {
 	bool bcs_enable;
 	int dec_mode[NUM_DECIMATORS];
 	struct lpass_macro *pds;
+	struct lpass_macro_ssr ssr;
 	bool bcs_clk_en;
 };
 #define to_tx_macro(_hw) container_of(_hw, struct tx_macro, hw)
@@ -2367,6 +2368,10 @@ static int tx_macro_probe(struct platform_device *pdev)
 		goto err_rpm_put;
 
 	ret = tx_macro_register_mclk_output(tx);
+	if (ret)
+		goto err_rpm_put;
+
+	ret = devm_lpass_macro_ssr_init(dev, &tx->ssr, tx->regmap);
 	if (ret)
 		goto err_rpm_put;
 

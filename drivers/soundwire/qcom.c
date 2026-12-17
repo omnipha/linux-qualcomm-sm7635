@@ -7,13 +7,18 @@
 #include <linux/io.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/notifier.h>
 #include <linux/debugfs.h>
 #include <linux/of.h>
 #include <linux/of_irq.h>
+#include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include <linux/regmap.h>
+#include <linux/remoteproc/qcom_rproc.h>
 #include <linux/reset.h>
 #include <linux/slab.h>
+#include <linux/string.h>
+#include <linux/workqueue.h>
 #include <linux/pm_wakeirq.h>
 #include <linux/slimbus.h>
 #include <linux/soundwire/sdw.h>
@@ -222,6 +227,11 @@ struct qcom_swrm_ctrl {
 	u32 wr_fifo_depth;
 	bool clock_stop_not_supported;
 	bool reset_on_resume;
+	bool ssr_down;
+	struct delayed_work ssr_work;
+	struct notifier_block ssr_nb;
+	struct notifier_block bus_nb;
+	void *ssr_notifier;
 };
 
 struct qcom_swrm_data {
@@ -720,6 +730,10 @@ static irqreturn_t qcom_swrm_irq_handler(int irq, void *dev_id)
 	u32 i;
 	int devnum;
 	int ret = IRQ_HANDLED;
+
+	if (READ_ONCE(ctrl->ssr_down))
+		return IRQ_HANDLED;
+
 	clk_prepare_enable(ctrl->hclk);
 
 	ctrl->reg_read(ctrl, ctrl->reg_layout[SWRM_REG_INTERRUPT_STATUS],
@@ -975,6 +989,9 @@ static enum sdw_command_response qcom_swrm_xfer_msg(struct sdw_bus *bus,
 {
 	struct qcom_swrm_ctrl *ctrl = to_qcom_sdw(bus);
 	int ret, i, len;
+
+	if (READ_ONCE(ctrl->ssr_down))
+		return SDW_CMD_FAIL_OTHER;
 
 	if (msg->page) {
 		ret = qcom_swrm_cmd_fifo_wr_cmd(ctrl, msg->addr_page1,
@@ -1548,6 +1565,12 @@ static int swrm_reg_show(struct seq_file *s_file, void *data)
 DEFINE_SHOW_ATTRIBUTE(swrm_reg);
 #endif
 
+static void swrm_ssr_work(struct work_struct *work);
+static int swrm_ssr_notify(struct notifier_block *nb, unsigned long action,
+			   void *data);
+static int swrm_bus_notify(struct notifier_block *nb, unsigned long action,
+			   void *data);
+
 static int qcom_swrm_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -1696,6 +1719,23 @@ static int qcom_swrm_probe(struct platform_device *pdev)
 	pm_runtime_set_active(dev);
 	pm_runtime_enable(dev);
 
+	INIT_DELAYED_WORK(&ctrl->ssr_work, swrm_ssr_work);
+	ctrl->ssr_nb.notifier_call = swrm_ssr_notify;
+	ctrl->ssr_notifier = qcom_register_ssr_notifier("lpass", &ctrl->ssr_nb);
+	if (IS_ERR(ctrl->ssr_notifier)) {
+		ret = PTR_ERR(ctrl->ssr_notifier);
+		ctrl->ssr_notifier = NULL;
+		goto err_master_add;
+	}
+
+	ctrl->bus_nb.notifier_call = swrm_bus_notify;
+	ret = bus_register_notifier(&platform_bus_type, &ctrl->bus_nb);
+	if (ret) {
+		qcom_unregister_ssr_notifier(ctrl->ssr_notifier, &ctrl->ssr_nb);
+		ctrl->ssr_notifier = NULL;
+		goto err_master_add;
+	}
+
 #ifdef CONFIG_DEBUG_FS
 	ctrl->debugfs = debugfs_create_dir("qualcomm-sdw", ctrl->bus.debugfs);
 	debugfs_create_file("qualcomm-registers", 0400, ctrl->debugfs, ctrl,
@@ -1716,8 +1756,87 @@ static void qcom_swrm_remove(struct platform_device *pdev)
 {
 	struct qcom_swrm_ctrl *ctrl = dev_get_drvdata(&pdev->dev);
 
+	bus_unregister_notifier(&platform_bus_type, &ctrl->bus_nb);
+	if (!IS_ERR_OR_NULL(ctrl->ssr_notifier))
+		qcom_unregister_ssr_notifier(ctrl->ssr_notifier, &ctrl->ssr_nb);
+	cancel_delayed_work_sync(&ctrl->ssr_work);
+
 	sdw_bus_master_delete(&ctrl->bus);
 	clk_disable_unprepare(ctrl->hclk);
+}
+
+static void swrm_reinit_bus(struct qcom_swrm_ctrl *ctrl)
+{
+	reinit_completion(&ctrl->enumeration);
+	sdw_clear_slave_status(&ctrl->bus, SDW_UNATTACH_REQUEST_MASTER_RESET);
+	ctrl->reg_write(ctrl, SWRM_COMP_SW_RESET, 0x01);
+	usleep_range(100, 105);
+
+	qcom_swrm_init(ctrl);
+
+	usleep_range(100, 105);
+	if (!swrm_wait_for_frame_gen_enabled(ctrl))
+		dev_err(ctrl->dev, "link failed to connect\n");
+
+	/* wait for hw enumeration to complete */
+	if (!wait_for_completion_timeout(&ctrl->enumeration,
+					 msecs_to_jiffies(TIMEOUT_MS))) {
+		qcom_swrm_get_device_status(ctrl);
+		sdw_handle_slave_status(&ctrl->bus, ctrl->status);
+	}
+}
+
+static void swrm_ssr_work(struct work_struct *work)
+{
+	struct qcom_swrm_ctrl *ctrl =
+		container_of(work, struct qcom_swrm_ctrl, ssr_work.work);
+
+	WRITE_ONCE(ctrl->ssr_down, false);
+
+	if (pm_runtime_active(ctrl->dev)) {
+		ctrl->reset_on_resume = false;
+		swrm_reinit_bus(ctrl);
+	} else {
+		ctrl->reset_on_resume = true;
+		if (!pm_runtime_resume_and_get(ctrl->dev)) {
+			pm_runtime_mark_last_busy(ctrl->dev);
+			pm_runtime_put_autosuspend(ctrl->dev);
+		}
+	}
+}
+
+static int swrm_ssr_notify(struct notifier_block *nb, unsigned long action,
+			   void *data)
+{
+	struct qcom_swrm_ctrl *ctrl =
+		container_of(nb, struct qcom_swrm_ctrl, ssr_nb);
+
+	if (action == QCOM_SSR_BEFORE_SHUTDOWN) {
+		WRITE_ONCE(ctrl->ssr_down, true);
+		ctrl->reset_on_resume = true;
+		cancel_delayed_work(&ctrl->ssr_work);
+		sdw_clear_slave_status(&ctrl->bus,
+				       SDW_UNATTACH_REQUEST_MASTER_RESET);
+	}
+
+	return NOTIFY_OK;
+}
+
+static int swrm_bus_notify(struct notifier_block *nb, unsigned long action,
+			   void *data)
+{
+	struct qcom_swrm_ctrl *ctrl =
+		container_of(nb, struct qcom_swrm_ctrl, bus_nb);
+	struct device *dev = data;
+
+	if (action != BUS_NOTIFY_BOUND_DRIVER || !dev->driver ||
+	    strcmp(dev->driver->name, "q6prm-lpass-clock"))
+		return NOTIFY_DONE;
+
+	if (READ_ONCE(ctrl->ssr_down))
+		schedule_delayed_work(&ctrl->ssr_work, msecs_to_jiffies(10));
+
+	return NOTIFY_OK;
 }
 
 static int __maybe_unused swrm_runtime_resume(struct device *dev)
@@ -1726,6 +1845,9 @@ static int __maybe_unused swrm_runtime_resume(struct device *dev)
 	u32 val;
 	bool reset_needed;
 	int ret;
+
+	if (READ_ONCE(ctrl->ssr_down))
+		return -EAGAIN;
 
 	if (ctrl->wake_irq > 0) {
 		if (!irqd_irq_disabled(irq_get_irq_data(ctrl->wake_irq)))
@@ -1743,23 +1865,7 @@ static int __maybe_unused swrm_runtime_resume(struct device *dev)
 	}
 
 	if (reset_needed) {
-		reinit_completion(&ctrl->enumeration);
-		sdw_clear_slave_status(&ctrl->bus, SDW_UNATTACH_REQUEST_MASTER_RESET);
-		ctrl->reg_write(ctrl, SWRM_COMP_SW_RESET, 0x01);
-		usleep_range(100, 105);
-
-		qcom_swrm_init(ctrl);
-
-		usleep_range(100, 105);
-		if (!swrm_wait_for_frame_gen_enabled(ctrl))
-			dev_err(ctrl->dev, "link failed to connect\n");
-
-		/* wait for hw enumeration to complete */
-		if (!wait_for_completion_timeout(&ctrl->enumeration,
-						 msecs_to_jiffies(TIMEOUT_MS))) {
-			qcom_swrm_get_device_status(ctrl);
-			sdw_handle_slave_status(&ctrl->bus, ctrl->status);
-		}
+		swrm_reinit_bus(ctrl);
 	} else {
 		reset_control_reset(ctrl->audio_cgcr);
 
@@ -1803,29 +1909,31 @@ static int __maybe_unused swrm_runtime_suspend(struct device *dev)
 	u32 val = 0;
 	int ret;
 
-	ctrl->reg_read(ctrl, SWRM_COMP_CFG_ADDR, &val);
-	if (val & SWRM_COMP_CFG_ENABLE_MSK) {
-		swrm_wait_for_wr_fifo_done(ctrl);
-		if (!ctrl->clock_stop_not_supported) {
-			/* Mask bus clash interrupt */
-			ctrl->intr_mask &= ~SWRM_INTERRUPT_STATUS_MASTER_CLASH_DET;
-			if (ctrl->version < SWRM_VERSION_2_0_0)
-				ctrl->reg_write(ctrl,
-						ctrl->reg_layout[SWRM_REG_INTERRUPT_MASK_ADDR],
+	if (!READ_ONCE(ctrl->ssr_down)) {
+		ctrl->reg_read(ctrl, SWRM_COMP_CFG_ADDR, &val);
+		if (val & SWRM_COMP_CFG_ENABLE_MSK) {
+			swrm_wait_for_wr_fifo_done(ctrl);
+			if (!ctrl->clock_stop_not_supported) {
+				/* Mask bus clash interrupt */
+				ctrl->intr_mask &= ~SWRM_INTERRUPT_STATUS_MASTER_CLASH_DET;
+				if (ctrl->version < SWRM_VERSION_2_0_0)
+					ctrl->reg_write(ctrl,
+							ctrl->reg_layout[SWRM_REG_INTERRUPT_MASK_ADDR],
+							ctrl->intr_mask);
+				ctrl->reg_write(ctrl, ctrl->reg_layout[SWRM_REG_INTERRUPT_CPU_EN],
 						ctrl->intr_mask);
-			ctrl->reg_write(ctrl, ctrl->reg_layout[SWRM_REG_INTERRUPT_CPU_EN],
-					ctrl->intr_mask);
-			/* Prepare slaves for clock stop */
-			ret = sdw_bus_prep_clk_stop(&ctrl->bus);
-			if (ret < 0 && ret != -ENODATA) {
-				dev_err(dev, "prepare clock stop failed %d", ret);
-				return ret;
-			}
+				/* Prepare slaves for clock stop */
+				ret = sdw_bus_prep_clk_stop(&ctrl->bus);
+				if (ret < 0 && ret != -ENODATA) {
+					dev_err(dev, "prepare clock stop failed %d", ret);
+					return ret;
+				}
 
-			ret = sdw_bus_clk_stop(&ctrl->bus);
-			if (ret < 0 && ret != -ENODATA) {
-				dev_err(dev, "bus clock stop failed %d", ret);
-				return ret;
+				ret = sdw_bus_clk_stop(&ctrl->bus);
+				if (ret < 0 && ret != -ENODATA) {
+					dev_err(dev, "bus clock stop failed %d", ret);
+					return ret;
+				}
 			}
 		}
 	}

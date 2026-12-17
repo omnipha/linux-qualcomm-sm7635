@@ -6,6 +6,10 @@
 #ifndef __LPASS_MACRO_COMMON_H__
 #define __LPASS_MACRO_COMMON_H__
 
+#include <linux/notifier.h>
+
+struct regmap;
+
 /* NPL clock is expected */
 #define LPASS_MACRO_FLAG_HAS_NPL_CLOCK		BIT(0)
 /* The soundwire block should be internally reset at probe */
@@ -37,8 +41,19 @@ struct lpass_macro {
 	struct device *dcodec_pd;
 };
 
+struct lpass_macro_ssr {
+	struct device *dev;
+	struct regmap *regmap;
+	void *ssr_notifier;
+	struct notifier_block ssr_nb;
+	struct notifier_block bus_nb;
+	bool ssr_down;
+};
+
 struct lpass_macro *lpass_macro_pds_init(struct device *dev);
 void lpass_macro_pds_exit(struct lpass_macro *pds);
+int devm_lpass_macro_ssr_init(struct device *dev, struct lpass_macro_ssr *ssr,
+			      struct regmap *regmap);
 void lpass_macro_set_codec_version(enum lpass_codec_version version);
 enum lpass_codec_version lpass_macro_get_codec_version(void);
 

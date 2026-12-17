@@ -220,6 +220,7 @@ struct va_macro {
 	struct clk *fsgen;
 	struct clk_hw hw;
 	struct lpass_macro *pds;
+	struct lpass_macro_ssr ssr;
 
 	s32 dmic_0_1_clk_cnt;
 	s32 dmic_2_3_clk_cnt;
@@ -1692,6 +1693,10 @@ static int va_macro_probe(struct platform_device *pdev)
 		ret = PTR_ERR(va->fsgen);
 		goto err_rpm_put;
 	}
+
+	ret = devm_lpass_macro_ssr_init(dev, &va->ssr, va->regmap);
+	if (ret)
+		goto err_rpm_put;
 
 	rpm_ret = pm_runtime_put_autosuspend(dev);
 	if (rpm_ret < 0)

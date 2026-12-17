@@ -19,15 +19,19 @@
 #include <linux/device.h>
 #include <linux/gpio/consumer.h>
 #include <linux/module.h>
+#include <linux/notifier.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
+#include <linux/remoteproc/qcom_rproc.h>
 #include <linux/slab.h>
 #include <linux/soundwire/sdw.h>
 #include <linux/soundwire/sdw_registers.h>
 #include <linux/soundwire/sdw_type.h>
+#include <linux/string.h>
+#include <linux/workqueue.h>
 #include <sound/soc.h>
 #include <sound/soc-dapm.h>
 #include <sound/tlv.h>
@@ -78,6 +82,7 @@ static const unsigned int wcd9378_sys_usage_profiles[] = {
 };
 
 struct wcd9378_priv {
+	struct device *dev;
 	struct snd_soc_component *component;
 	struct sdw_slave *tx_sdw_dev;
 	struct wcd9378_sdw_priv *sdw_priv[NUM_CODEC_DAIS];
@@ -98,6 +103,11 @@ struct wcd9378_priv {
 	bool tx_is_jack[3];
 	u32 tx_mode[3];
 	struct gpio_desc *reset_gpio;
+	struct work_struct ssr_work;
+	struct notifier_block ssr_nb;
+	struct notifier_block bus_nb;
+	void *ssr_notifier;
+	bool ssr_down;
 };
 
 static const char * const wcd9378_supplies[] = {
@@ -1000,8 +1010,6 @@ static int wcd9378_soc_codec_probe(struct snd_soc_component *component)
 	unsigned int part0 = 0, part1 = 0;
 	int ret;
 
-	wcd9378->component = component;
-
 	ret = sdw_slave_wait_for_init(wcd9378->tx_sdw_dev, 5000);
 	if (ret)
 		return ret;
@@ -1020,6 +1028,8 @@ static int wcd9378_soc_codec_probe(struct snd_soc_component *component)
 
 	wcd9378_io_init(component);
 	wcd9378_set_micb_usage_vals(component);
+
+	WRITE_ONCE(wcd9378->component, component);
 
 	pm_runtime_mark_last_busy(dev);
 	pm_runtime_put_autosuspend(dev);
@@ -1151,6 +1161,105 @@ static struct snd_soc_dai_driver wcd9378_dais[] = {
 	},
 };
 
+static void wcd9378_prepare_reset(struct wcd9378_priv *wcd9378)
+{
+	regcache_cache_only(wcd9378->regmap, true);
+	regcache_mark_dirty(wcd9378->regmap);
+}
+
+static void wcd9378_release_reset(struct wcd9378_priv *wcd9378)
+{
+	usleep_range(20, 30);
+	gpiod_set_value(wcd9378->reset_gpio, 0);
+	usleep_range(1000, 1100);
+}
+
+static int wcd9378_reinit_post_reset(struct wcd9378_priv *wcd9378,
+				     struct device *dev)
+{
+	struct sdw_slave *rx_sdw = NULL;
+	int ret, rx_ret = -ENODEV;
+
+	if (wcd9378->rxdev) {
+		rx_ret = pm_runtime_resume_and_get(wcd9378->rxdev);
+		if (rx_ret >= 0)
+			rx_sdw = dev_to_sdw_dev(wcd9378->rxdev);
+	}
+
+	ret = sdw_slave_wait_for_init(wcd9378->tx_sdw_dev, 5000);
+	if (rx_sdw) {
+		if (sdw_slave_wait_for_init(rx_sdw, 5000))
+			dev_warn(dev, "RX slave re-init timed out on resume\n");
+		pm_runtime_put_autosuspend(wcd9378->rxdev);
+	}
+	if (ret) {
+		dev_err(dev, "TX slave re-init timed out on resume: %d\n", ret);
+		return ret;
+	}
+
+	wcd9378_init_sdca_intr(wcd9378);
+	wcd9378_io_init(wcd9378->component);
+
+	return 0;
+}
+
+static void wcd9378_ssr_work(struct work_struct *work)
+{
+	struct wcd9378_priv *wcd9378 =
+		container_of(work, struct wcd9378_priv, ssr_work);
+
+	if (!wcd9378->component || !wcd9378->tx_sdw_dev)
+		return;
+
+	wcd9378_reinit_post_reset(wcd9378, wcd9378->dev);
+}
+
+static int wcd9378_ssr_notify(struct notifier_block *nb, unsigned long action,
+			      void *data)
+{
+	struct wcd9378_priv *wcd9378 =
+		container_of(nb, struct wcd9378_priv, ssr_nb);
+
+	if (action != QCOM_SSR_BEFORE_SHUTDOWN)
+		return NOTIFY_OK;
+
+	if (!wcd9378->txdev || !wcd9378->regmap)
+		return NOTIFY_OK;
+
+	WRITE_ONCE(wcd9378->ssr_down, true);
+	cancel_work(&wcd9378->ssr_work);
+	wcd9378_prepare_reset(wcd9378);
+	gpiod_set_value(wcd9378->reset_gpio, 1);
+
+	return NOTIFY_OK;
+}
+
+static int wcd9378_bus_notify(struct notifier_block *nb, unsigned long action,
+			      void *data)
+{
+	struct wcd9378_priv *wcd9378 =
+		container_of(nb, struct wcd9378_priv, bus_nb);
+	struct device *dev = data;
+
+	if (action != BUS_NOTIFY_BOUND_DRIVER || !dev->driver ||
+	    strcmp(dev->driver->name, "q6prm-lpass-clock"))
+		return NOTIFY_DONE;
+
+	if (!xchg(&wcd9378->ssr_down, false))
+		return NOTIFY_DONE;
+
+	if (!wcd9378->txdev || !wcd9378->regmap)
+		return NOTIFY_OK;
+
+	wcd9378_prepare_reset(wcd9378);
+	wcd9378_release_reset(wcd9378);
+
+	if (READ_ONCE(wcd9378->component))
+		schedule_work(&wcd9378->ssr_work);
+
+	return NOTIFY_OK;
+}
+
 static int wcd9378_bind(struct device *dev)
 {
 	struct wcd9378_priv *wcd9378 = dev_get_drvdata(dev);
@@ -1241,8 +1350,28 @@ static int wcd9378_bind(struct device *dev)
 		goto err_remove_link3;
 	}
 
-	return ret;
+	INIT_WORK(&wcd9378->ssr_work, wcd9378_ssr_work);
+	wcd9378->ssr_nb.notifier_call = wcd9378_ssr_notify;
+	wcd9378->ssr_notifier = qcom_register_ssr_notifier("lpass", &wcd9378->ssr_nb);
+	if (IS_ERR(wcd9378->ssr_notifier)) {
+		ret = PTR_ERR(wcd9378->ssr_notifier);
+		wcd9378->ssr_notifier = NULL;
+		goto err_unreg_comp;
+	}
 
+	wcd9378->bus_nb.notifier_call = wcd9378_bus_notify;
+	ret = bus_register_notifier(&platform_bus_type, &wcd9378->bus_nb);
+	if (ret)
+		goto err_unreg_ssr;
+
+	return 0;
+
+err_unreg_ssr:
+	qcom_unregister_ssr_notifier(wcd9378->ssr_notifier, &wcd9378->ssr_nb);
+	wcd9378->ssr_notifier = NULL;
+err_unreg_comp:
+	snd_soc_unregister_component(dev);
+	pm_runtime_put(wcd9378->txdev);
 err_remove_link3:
 	device_link_remove(dev, wcd9378->rxdev);
 err_remove_link2:
@@ -1261,6 +1390,13 @@ err_component_unbind:
 static void wcd9378_unbind(struct device *dev)
 {
 	struct wcd9378_priv *wcd9378 = dev_get_drvdata(dev);
+
+	bus_unregister_notifier(&platform_bus_type, &wcd9378->bus_nb);
+	if (!IS_ERR_OR_NULL(wcd9378->ssr_notifier)) {
+		qcom_unregister_ssr_notifier(wcd9378->ssr_notifier, &wcd9378->ssr_nb);
+		wcd9378->ssr_notifier = NULL;
+	}
+	cancel_work_sync(&wcd9378->ssr_work);
 
 	snd_soc_unregister_component(dev);
 	pm_runtime_put(wcd9378->txdev);
@@ -1316,6 +1452,7 @@ static int wcd9378_probe(struct platform_device *pdev)
 	if (!wcd9378)
 		return -ENOMEM;
 
+	wcd9378->dev = dev;
 	dev_set_drvdata(dev, wcd9378);
 	mutex_init(&wcd9378->micb_lock);
 	for (i = 0; i < ARRAY_SIZE(wcd9378->tx_sys_bit); i++)
@@ -1408,12 +1545,8 @@ static int wcd9378_resume_early(struct device *dev)
 	 * wcd_update_status() re-syncs all registers once the TX slave
 	 * re-attaches after the SoundWire masters resume.
 	 */
-	regcache_cache_only(wcd9378->regmap, true);
-	regcache_mark_dirty(wcd9378->regmap);
-
-	usleep_range(20, 30);
-	gpiod_set_value(wcd9378->reset_gpio, 0);
-	usleep_range(1000, 1100);
+	wcd9378_prepare_reset(wcd9378);
+	wcd9378_release_reset(wcd9378);
 
 	return 0;
 }
@@ -1421,8 +1554,7 @@ static int wcd9378_resume_early(struct device *dev)
 static int wcd9378_resume(struct device *dev)
 {
 	struct wcd9378_priv *wcd9378 = dev_get_drvdata(dev);
-	struct sdw_slave *rx_sdw = NULL;
-	int ret, rx_ret = -ENODEV;
+	int ret;
 
 	if (!wcd9378->component || !wcd9378->txdev || !wcd9378->regmap)
 		return 0;
@@ -1431,28 +1563,7 @@ static int wcd9378_resume(struct device *dev)
 	if (ret < 0)
 		return ret;
 
-	if (wcd9378->rxdev) {
-		rx_ret = pm_runtime_resume_and_get(wcd9378->rxdev);
-		if (rx_ret >= 0)
-			rx_sdw = dev_to_sdw_dev(wcd9378->rxdev);
-	}
-
-	ret = sdw_slave_wait_for_init(wcd9378->tx_sdw_dev, 5000);
-	if (rx_sdw) {
-		if (sdw_slave_wait_for_init(rx_sdw, 5000))
-			dev_warn(dev, "RX slave re-init timed out on resume\n");
-		pm_runtime_put_autosuspend(wcd9378->rxdev);
-	}
-	if (ret) {
-		dev_err(dev, "TX slave re-init timed out on resume: %d\n", ret);
-		return ret;
-	}
-
-	wcd9378_init_sdca_intr(wcd9378);
-
-	wcd9378_io_init(wcd9378->component);
-
-	return 0;
+	return wcd9378_reinit_post_reset(wcd9378, dev);
 }
 
 static const struct dev_pm_ops wcd9378_pm_ops = {

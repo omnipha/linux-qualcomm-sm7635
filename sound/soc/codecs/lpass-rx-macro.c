@@ -660,6 +660,7 @@ struct rx_macro {
 	int is_aux_hpf_on;
 	int softclip_clk_users;
 	struct lpass_macro *pds;
+	struct lpass_macro_ssr ssr;
 	struct regmap *regmap;
 	struct clk *mclk;
 	struct clk *npl;
@@ -3914,6 +3915,10 @@ static int rx_macro_probe(struct platform_device *pdev)
 		goto err_rpm_put;
 
 	ret = rx_macro_register_mclk_output(rx);
+	if (ret)
+		goto err_rpm_put;
+
+	ret = devm_lpass_macro_ssr_init(dev, &rx->ssr, rx->regmap);
 	if (ret)
 		goto err_rpm_put;
 

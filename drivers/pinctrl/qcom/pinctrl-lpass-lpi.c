@@ -6,11 +6,15 @@
 
 #include <linux/bitfield.h>
 #include <linux/clk.h>
+#include <linux/device.h>
 #include <linux/gpio/driver.h>
 #include <linux/module.h>
+#include <linux/notifier.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/remoteproc/qcom_rproc.h>
 #include <linux/seq_file.h>
+#include <linux/string.h>
 #include <linux/cleanup.h>
 
 #include <linux/pinctrl/pinconf-generic.h>
@@ -36,6 +40,19 @@ struct lpi_pinctrl {
 	/* Protects from concurrent register updates */
 	struct mutex lock;
 	DECLARE_BITMAP(ever_gpio, MAX_NR_GPIO);
+	DECLARE_BITMAP(saved_cfg, MAX_NR_GPIO);
+	DECLARE_BITMAP(saved_val, MAX_NR_GPIO);
+	u32 cfg_shadow[MAX_NR_GPIO];
+	u32 val_shadow[MAX_NR_GPIO];
+	u32 slew_ctl;
+	u32 slew_spare;
+	bool has_slew_ctl;
+	bool has_slew_spare;
+	bool needs_restore;
+	bool ssr_down;
+	void *ssr_notifier;
+	struct notifier_block ssr_nb;
+	struct notifier_block bus_nb;
 	const struct lpi_pinctrl_variant_data *data;
 };
 
@@ -63,6 +80,15 @@ static void lpi_gpio_write_reg(struct lpi_pinctrl *state,
 			       unsigned int val)
 {
 	iowrite32(val, lpi_gpio_reg(state, pin, addr));
+	if (pin < MAX_NR_GPIO) {
+		if (addr == LPI_GPIO_CFG_REG) {
+			state->cfg_shadow[pin] = val;
+			set_bit(pin, state->saved_cfg);
+		} else if (addr == LPI_GPIO_VALUE_REG) {
+			state->val_shadow[pin] = val;
+			set_bit(pin, state->saved_val);
+		}
+	}
 }
 
 static int lpi_gpio_read(struct lpi_pinctrl *state, unsigned int pin,
@@ -258,6 +284,18 @@ static int lpi_config_set_slew_rate(struct lpi_pinctrl *pctrl,
 	sval &= ~(LPI_SLEW_RATE_MASK << slew_offset);
 	sval |= slew << slew_offset;
 	iowrite32(sval, reg);
+	if (pctrl->data->flags & LPI_FLAG_SLEW_RATE_SAME_REG) {
+		if (group < MAX_NR_GPIO) {
+			pctrl->cfg_shadow[group] = sval;
+			set_bit(group, pctrl->saved_cfg);
+		}
+	} else if (g->slew_base_spare_1) {
+		pctrl->slew_spare = sval;
+		pctrl->has_slew_spare = true;
+	} else {
+		pctrl->slew_ctl = sval;
+		pctrl->has_slew_ctl = true;
+	}
 
 	mutex_unlock(&pctrl->lock);
 
@@ -496,6 +534,114 @@ err_pinctrl:
 	return ret;
 }
 
+static void lpi_pinctrl_restore(struct lpi_pinctrl *pctrl)
+{
+	unsigned int pin;
+
+	guard(mutex)(&pctrl->lock);
+
+	if (pctrl->has_slew_ctl)
+		iowrite32(pctrl->slew_ctl, pctrl->slew_base + LPI_SLEW_RATE_CTL_REG);
+	if (pctrl->has_slew_spare)
+		iowrite32(pctrl->slew_spare, pctrl->slew_base + LPI_SPARE_1_REG);
+
+	for_each_set_bit(pin, pctrl->saved_val, pctrl->data->npins)
+		iowrite32(pctrl->val_shadow[pin],
+			  lpi_gpio_reg(pctrl, pin, LPI_GPIO_VALUE_REG));
+
+	for_each_set_bit(pin, pctrl->saved_cfg, pctrl->data->npins)
+		iowrite32(pctrl->cfg_shadow[pin],
+			  lpi_gpio_reg(pctrl, pin, LPI_GPIO_CFG_REG));
+
+	pctrl->needs_restore = false;
+}
+
+static int lpi_pinctrl_ssr_notify(struct notifier_block *nb,
+				  unsigned long action, void *data)
+{
+	struct lpi_pinctrl *pctrl = container_of(nb, struct lpi_pinctrl, ssr_nb);
+
+	if (action == QCOM_SSR_BEFORE_SHUTDOWN) {
+		WRITE_ONCE(pctrl->ssr_down, true);
+		WRITE_ONCE(pctrl->needs_restore, true);
+	}
+
+	return NOTIFY_OK;
+}
+
+static int lpi_pinctrl_bus_notify(struct notifier_block *nb,
+				  unsigned long action, void *data)
+{
+	struct lpi_pinctrl *pctrl = container_of(nb, struct lpi_pinctrl, bus_nb);
+	struct device *dev = data;
+
+	if (action != BUS_NOTIFY_BOUND_DRIVER || !dev->driver ||
+	    strcmp(dev->driver->name, "q6prm-lpass-clock"))
+		return NOTIFY_DONE;
+
+	if (!xchg(&pctrl->ssr_down, false))
+		return NOTIFY_DONE;
+
+	if (pm_runtime_active(pctrl->dev)) {
+		lpi_pinctrl_restore(pctrl);
+	} else if (!pm_runtime_resume_and_get(pctrl->dev)) {
+		pm_runtime_mark_last_busy(pctrl->dev);
+		pm_runtime_put_autosuspend(pctrl->dev);
+	}
+
+	return NOTIFY_OK;
+}
+
+static void lpi_pinctrl_unregister_notifiers(void *data)
+{
+	struct lpi_pinctrl *pctrl = data;
+
+	bus_unregister_notifier(&platform_bus_type, &pctrl->bus_nb);
+	if (!IS_ERR_OR_NULL(pctrl->ssr_notifier))
+		qcom_unregister_ssr_notifier(pctrl->ssr_notifier, &pctrl->ssr_nb);
+}
+
+int lpi_pinctrl_runtime_resume(struct device *dev)
+{
+	struct lpi_pinctrl *pctrl = dev_get_drvdata(dev);
+	int ret;
+
+	ret = pm_clk_resume(dev);
+	if (ret)
+		return ret;
+
+	if (READ_ONCE(pctrl->needs_restore))
+		lpi_pinctrl_restore(pctrl);
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(lpi_pinctrl_runtime_resume);
+
+int lpi_pinctrl_suspend(struct device *dev)
+{
+	struct lpi_pinctrl *pctrl = dev_get_drvdata(dev);
+
+	WRITE_ONCE(pctrl->needs_restore, true);
+	return pm_runtime_force_suspend(dev);
+}
+EXPORT_SYMBOL_GPL(lpi_pinctrl_suspend);
+
+int lpi_pinctrl_resume(struct device *dev)
+{
+	struct lpi_pinctrl *pctrl = dev_get_drvdata(dev);
+	int ret;
+
+	ret = pm_runtime_force_resume(dev);
+	if (ret)
+		return ret;
+
+	if (pm_runtime_active(dev) && READ_ONCE(pctrl->needs_restore))
+		lpi_pinctrl_restore(pctrl);
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(lpi_pinctrl_resume);
+
 int lpi_pinctrl_probe(struct platform_device *pdev)
 {
 	const struct lpi_pinctrl_variant_data *data;
@@ -577,6 +723,25 @@ int lpi_pinctrl_probe(struct platform_device *pdev)
 		dev_err(pctrl->dev, "can't add gpio chip\n");
 		goto err_pinctrl;
 	}
+
+	pctrl->ssr_nb.notifier_call = lpi_pinctrl_ssr_notify;
+	pctrl->ssr_notifier = qcom_register_ssr_notifier("lpass", &pctrl->ssr_nb);
+	if (IS_ERR(pctrl->ssr_notifier)) {
+		ret = PTR_ERR(pctrl->ssr_notifier);
+		pctrl->ssr_notifier = NULL;
+		goto err_pinctrl;
+	}
+
+	pctrl->bus_nb.notifier_call = lpi_pinctrl_bus_notify;
+	ret = bus_register_notifier(&platform_bus_type, &pctrl->bus_nb);
+	if (ret) {
+		qcom_unregister_ssr_notifier(pctrl->ssr_notifier, &pctrl->ssr_nb);
+		goto err_pinctrl;
+	}
+
+	ret = devm_add_action_or_reset(dev, lpi_pinctrl_unregister_notifiers, pctrl);
+	if (ret)
+		goto err_pinctrl;
 
 	return 0;
 
