@@ -205,7 +205,7 @@ lock-delay=uint32 0
 idle-activation-enabled=false
 
 [org/gnome/desktop/session]
-idle-delay=uint32 0
+idle-delay=uint32 300
 
 [org/gnome/desktop/lockdown]
 disable-lock-screen=true
@@ -225,6 +225,12 @@ sleep-inactive-battery-type='nothing'
 sleep-inactive-battery-timeout=0
 EOF
 	sudo -n chroot "${root}" dconf update >>"${LOG}" 2>&1
+
+	sudo -n mkdir -p "${root}/etc/udev/rules.d"
+	sudo -n tee "${root}/etc/udev/rules.d/82-sm7635-accel-mount.rules" >/dev/null <<'EOF'
+# Nothing Phone (3a) Pro: SSC accelerometer is mounted rotated 180 degrees (z stays)
+SUBSYSTEM=="misc", KERNEL=="fastrpc-adsp*", ENV{ACCEL_MOUNT_MATRIX}="-1, 0, 0; 0, -1, 0; 0, 0, 1"
+EOF
 
 	sudo -n tee "${root}/etc/systemd/logind.conf.d/10-sm7635-ignore-power.conf" >/dev/null <<'EOF'
 [Login]
