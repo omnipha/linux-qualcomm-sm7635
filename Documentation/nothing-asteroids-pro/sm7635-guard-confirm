@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
 #
 # Confirm an armed experimental boot once Debian multi-user, SSH, and a
-# management network interface survive a 30s post-boot stability hold.
+# management network interface survive a post-boot stability hold
+# (SM7635_GUARD_HOLD_S, default 600s). A test image that crashes after
+# the old 30s window must still hit the initramfs rollback instead of
+# rebooting the same image forever.
 set -eu
 export PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
 
@@ -11,7 +14,9 @@ STATE_FILE="/var/lib/sm7635-guard/state"
 mode=$(awk -F= '$1 == "MODE" { print $2; exit }' "$STATE_FILE" 2>/dev/null || true)
 [ "$mode" = "armed" ] || exit 0
 
-sleep 30
+SM7635_GUARD_HOLD_S="${SM7635_GUARD_HOLD_S:-600}"
+case "$SM7635_GUARD_HOLD_S" in ''|*[!0-9]*) SM7635_GUARD_HOLD_S=600 ;; esac
+sleep "$SM7635_GUARD_HOLD_S"
 
 i=0
 while [ "$i" -lt 12 ]; do

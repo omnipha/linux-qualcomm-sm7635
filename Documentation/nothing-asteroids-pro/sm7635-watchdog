@@ -10,11 +10,15 @@ guard_mode() {
 	awk -F= '$1 == "MODE" { print $2; exit }' "$STATE_FILE" 2>/dev/null
 }
 
-# If an experimental boot is armed, enforce a shorter confirmation deadline
-# and reboot to trigger automatic initramfs rollback if it fails to confirm.
+# If an experimental boot is armed, enforce a confirmation deadline that is
+# always longer than sm7635-guard-confirm's hold (SM7635_GUARD_DEADLINE_S,
+# default 720s), then reboot to trigger the initramfs rollback. A healthy
+# boot is never rebooted before it could confirm.
 if [ "$(guard_mode)" = "armed" ]; then
 	waited=0
-	while [ "$waited" -lt 180 ]; do
+	deadline_s="${SM7635_GUARD_DEADLINE_S:-720}"
+	case "$deadline_s" in ''|*[!0-9]*) deadline_s=720 ;; esac
+	while [ "$waited" -lt "$deadline_s" ]; do
 		if [ "$(guard_mode)" != "armed" ]; then
 			break
 		fi
@@ -22,7 +26,7 @@ if [ "$(guard_mode)" = "armed" ]; then
 		waited=$((waited + 5))
 	done
 	if [ "$(guard_mode)" = "armed" ]; then
-		logger -t sm7635-watchdog "armed experimental boot did not confirm within 180s; rebooting for automatic rollback" 2>/dev/null || true
+		logger -t sm7635-watchdog "armed experimental boot did not confirm within ${deadline_s}s; rebooting for automatic rollback" 2>/dev/null || true
 		sync
 		exec /sbin/reboot -f
 	fi
