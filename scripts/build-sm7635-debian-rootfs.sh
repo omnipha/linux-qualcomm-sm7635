@@ -165,7 +165,7 @@ install_omnipha_stack() {
 	sudo -n chroot "${root}" /bin/sh -c \
 		'DEBIAN_FRONTEND=noninteractive apt-get install -y -t trixie-backports libgl1-mesa-dri libegl-mesa0 libgbm1 libglx-mesa0 mesa-libgallium' >>"${LOG}" 2>&1
 	sudo -n chroot "${root}" /bin/sh -c \
-		'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends rmtfs qrtr-tools libqmi-utils' >>"${LOG}" 2>&1
+		'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends rmtfs qrtr-tools libqmi-utils gpsd' >>"${LOG}" 2>&1
 	sudo -n chroot "${root}" apt-get clean >>"${LOG}" 2>&1 || true
 
 	sudo -n umount -R "${root}/dev"
@@ -297,7 +297,8 @@ wifi.cloned-mac-address=preserve
 EOF
 	sudo -n cp "${REPO_ROOT}/Documentation/nothing-asteroids-pro/gadget-setup.sh" "${root}/usr/local/sbin/sm7635-gadget-setup.sh"
 	sudo -n cp "${REPO_ROOT}/Documentation/nothing-asteroids-pro/reboot-fastboot" "${root}/usr/local/sbin/sm7635-reboot-bootloader"
-	sudo -n chmod 0755 "${root}/usr/local/sbin/sm7635-gadget-setup.sh" "${root}/usr/local/sbin/sm7635-reboot-bootloader"
+	sudo -n cp "${REPO_ROOT}/scripts/sm7635-gnss.py" "${root}/usr/local/sbin/sm7635-gnss"
+	sudo -n chmod 0755 "${root}/usr/local/sbin/sm7635-gadget-setup.sh" "${root}/usr/local/sbin/sm7635-reboot-bootloader" "${root}/usr/local/sbin/sm7635-gnss"
 
 	sudo -n tee "${root}/usr/local/sbin/sm7635-early-setup" >/dev/null <<'EOF'
 #!/bin/sh
@@ -551,8 +552,41 @@ ExecStart=/usr/local/sbin/sm7635-watchdog
 WantedBy=sysinit.target
 EOF
 
+	sudo -n tee "${root}/etc/systemd/system/sm7635-gnss.service" >/dev/null <<'EOF'
+[Unit]
+Description=SM7635 MPSS QMI LOC GNSS NMEA bridge
+After=sm7635-early-setup.service
+Requires=sm7635-early-setup.service
+Before=gpsd.service
+
+[Service]
+Type=notify
+ExecStart=/usr/local/sbin/sm7635-gnss --pty /run/sm7635-gnss.pty
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+	sudo -n tee "${root}/etc/default/gpsd" >/dev/null <<'EOF'
+# Managed for SM7635 MPSS QMI LOC bridge (sm7635-gnss.service)
+DEVICES="/run/sm7635-gnss.pty"
+GPSD_OPTIONS="-n"
+USBAUTO="false"
+EOF
+
+	sudo -n mkdir -p "${root}/etc/systemd/system/gpsd.service.d"
+	sudo -n tee "${root}/etc/systemd/system/gpsd.service.d/sm7635.conf" >/dev/null <<'EOF'
+[Unit]
+After=sm7635-gnss.service
+Requires=sm7635-gnss.service
+EOF
+
 	sudo -n mkdir -p "${root}/etc/systemd/system/sysinit.target.wants" "${root}/etc/systemd/system/multi-user.target.wants"
 	sudo -n ln -sf /etc/systemd/system/sm7635-early-setup.service "${root}/etc/systemd/system/multi-user.target.wants/sm7635-early-setup.service"
+	sudo -n ln -sf /etc/systemd/system/sm7635-gnss.service "${root}/etc/systemd/system/multi-user.target.wants/sm7635-gnss.service"
+	sudo -n ln -sf /lib/systemd/system/gpsd.service "${root}/etc/systemd/system/multi-user.target.wants/gpsd.service"
 	sudo -n ln -sf /etc/systemd/system/sm7635-watchdog.service "${root}/etc/systemd/system/sysinit.target.wants/sm7635-watchdog.service"
 	sudo -n rm -f "${root}/etc/systemd/system/multi-user.target.wants/qrtr-ns.service" "${root}/etc/systemd/system/multi-user.target.wants/rmtfs.service"
 	sudo -n ln -sf /dev/null "${root}/etc/systemd/system/rmtfs.service"
