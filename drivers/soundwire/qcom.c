@@ -221,6 +221,7 @@ struct qcom_swrm_ctrl {
 	u32 slave_status;
 	u32 wr_fifo_depth;
 	bool clock_stop_not_supported;
+	bool reset_on_resume;
 };
 
 struct qcom_swrm_data {
@@ -1733,7 +1734,8 @@ static int __maybe_unused swrm_runtime_resume(struct device *dev)
 
 	clk_prepare_enable(ctrl->hclk);
 
-	reset_needed = ctrl->clock_stop_not_supported;
+	reset_needed = ctrl->clock_stop_not_supported || ctrl->reset_on_resume;
+	ctrl->reset_on_resume = false;
 	if (!reset_needed) {
 		ctrl->reg_read(ctrl, SWRM_COMP_CFG_ADDR, &val);
 		if (!(val & SWRM_COMP_CFG_ENABLE_MSK))
@@ -1753,10 +1755,11 @@ static int __maybe_unused swrm_runtime_resume(struct device *dev)
 			dev_err(ctrl->dev, "link failed to connect\n");
 
 		/* wait for hw enumeration to complete */
-		wait_for_completion_timeout(&ctrl->enumeration,
-					    msecs_to_jiffies(TIMEOUT_MS));
-		qcom_swrm_get_device_status(ctrl);
-		sdw_handle_slave_status(&ctrl->bus, ctrl->status);
+		if (!wait_for_completion_timeout(&ctrl->enumeration,
+						 msecs_to_jiffies(TIMEOUT_MS))) {
+			qcom_swrm_get_device_status(ctrl);
+			sdw_handle_slave_status(&ctrl->bus, ctrl->status);
+		}
 	} else {
 		reset_control_reset(ctrl->audio_cgcr);
 
@@ -1797,29 +1800,33 @@ static int __maybe_unused swrm_runtime_resume(struct device *dev)
 static int __maybe_unused swrm_runtime_suspend(struct device *dev)
 {
 	struct qcom_swrm_ctrl *ctrl = dev_get_drvdata(dev);
+	u32 val = 0;
 	int ret;
 
-	swrm_wait_for_wr_fifo_done(ctrl);
-	if (!ctrl->clock_stop_not_supported) {
-		/* Mask bus clash interrupt */
-		ctrl->intr_mask &= ~SWRM_INTERRUPT_STATUS_MASTER_CLASH_DET;
-		if (ctrl->version < SWRM_VERSION_2_0_0)
-			ctrl->reg_write(ctrl,
-					ctrl->reg_layout[SWRM_REG_INTERRUPT_MASK_ADDR],
+	ctrl->reg_read(ctrl, SWRM_COMP_CFG_ADDR, &val);
+	if (val & SWRM_COMP_CFG_ENABLE_MSK) {
+		swrm_wait_for_wr_fifo_done(ctrl);
+		if (!ctrl->clock_stop_not_supported) {
+			/* Mask bus clash interrupt */
+			ctrl->intr_mask &= ~SWRM_INTERRUPT_STATUS_MASTER_CLASH_DET;
+			if (ctrl->version < SWRM_VERSION_2_0_0)
+				ctrl->reg_write(ctrl,
+						ctrl->reg_layout[SWRM_REG_INTERRUPT_MASK_ADDR],
+						ctrl->intr_mask);
+			ctrl->reg_write(ctrl, ctrl->reg_layout[SWRM_REG_INTERRUPT_CPU_EN],
 					ctrl->intr_mask);
-		ctrl->reg_write(ctrl, ctrl->reg_layout[SWRM_REG_INTERRUPT_CPU_EN],
-				ctrl->intr_mask);
-		/* Prepare slaves for clock stop */
-		ret = sdw_bus_prep_clk_stop(&ctrl->bus);
-		if (ret < 0 && ret != -ENODATA) {
-			dev_err(dev, "prepare clock stop failed %d", ret);
-			return ret;
-		}
+			/* Prepare slaves for clock stop */
+			ret = sdw_bus_prep_clk_stop(&ctrl->bus);
+			if (ret < 0 && ret != -ENODATA) {
+				dev_err(dev, "prepare clock stop failed %d", ret);
+				return ret;
+			}
 
-		ret = sdw_bus_clk_stop(&ctrl->bus);
-		if (ret < 0 && ret != -ENODATA) {
-			dev_err(dev, "bus clock stop failed %d", ret);
-			return ret;
+			ret = sdw_bus_clk_stop(&ctrl->bus);
+			if (ret < 0 && ret != -ENODATA) {
+				dev_err(dev, "bus clock stop failed %d", ret);
+				return ret;
+			}
 		}
 	}
 
@@ -1835,9 +1842,23 @@ static int __maybe_unused swrm_runtime_suspend(struct device *dev)
 	return 0;
 }
 
+static int __maybe_unused swrm_suspend_late(struct device *dev)
+{
+	struct qcom_swrm_ctrl *ctrl = dev_get_drvdata(dev);
+
+	/*
+	 * WCD9378 is GPIO-reset across deep sleep, so the controller must
+	 * re-enumerate slaves on resume even if LPASS stayed powered.
+	 */
+	ctrl->reset_on_resume = true;
+
+	return 0;
+}
+
 static const struct dev_pm_ops swrm_dev_pm_ops = {
 	SET_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
 				pm_runtime_force_resume)
+	SET_LATE_SYSTEM_SLEEP_PM_OPS(swrm_suspend_late, NULL)
 	SET_RUNTIME_PM_OPS(swrm_runtime_suspend, swrm_runtime_resume, NULL)
 };
 
