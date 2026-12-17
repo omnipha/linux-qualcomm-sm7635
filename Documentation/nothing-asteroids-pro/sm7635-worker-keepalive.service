@@ -1,0 +1,8 @@
+[Unit]
+Description=Restart the sm7635 worker when no agy process is left
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/sm7635-worker-keepalive
+TimeoutStartSec=240
