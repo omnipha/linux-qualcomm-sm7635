@@ -15,6 +15,11 @@
 
 #define QCOM_REBOOT_REASON_BOOTLOADER	0x02
 
+static bool early_boot_guard;
+module_param(early_boot_guard, bool, 0444);
+MODULE_PARM_DESC(early_boot_guard,
+		 "Pre-arm bootloader reboot mode on probe until cleared by early userspace");
+
 struct nvmem_reboot_mode {
 	struct reboot_mode_driver reboot;
 	struct nvmem_cell *cell;
@@ -98,6 +103,15 @@ static int nvmem_reboot_mode_probe(struct platform_device *pdev)
 	if (ret) {
 		dev_err(&pdev->dev, "can't register reboot mode\n");
 		return ret;
+	}
+
+	if (early_boot_guard && nvmem_rbm->panic_magic) {
+		ret = nvmem_reboot_mode_write(&nvmem_rbm->reboot,
+					      nvmem_rbm->panic_magic);
+		if (!ret)
+			dev_info(&pdev->dev,
+				 "early boot guard armed (mode=0x%x)\n",
+				 nvmem_rbm->panic_magic);
 	}
 
 	if (nvmem_rbm->panic_magic) {

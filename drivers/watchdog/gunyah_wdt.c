@@ -4,6 +4,7 @@
  */
 
 #include <linux/arm-smccc.h>
+#include <linux/atomic.h>
 #include <linux/delay.h>
 #include <linux/errno.h>
 #include <linux/kernel.h>
@@ -38,6 +39,14 @@
  * timeout to 32 seconds.
  */
 #define GUNYAH_WDT_MAX_HW_TIMEOUT_MS	(32 * MSEC_PER_SEC)
+
+static unsigned int early_timeout;
+module_param(early_timeout, uint, 0444);
+MODULE_PARM_DESC(early_timeout,
+		 "Early-boot hardware watchdog timeout in seconds (1..32, 0=disabled)");
+
+/* Both qcom,gh-watchdog (DT) and gunyah-wdt (SCM) share one hypervisor WDT. */
+static atomic_t gunyah_wdt_early_armed = ATOMIC_INIT(0);
 
 enum gunyah_error {
 	GUNYAH_ERROR_OK				= 0,
@@ -201,7 +210,24 @@ static int gunyah_wdt_probe(struct platform_device *pdev)
 	wdd->min_timeout = 1; /* seconds */
 	wdd->timeout = GUNYAH_WDT_MAX_HW_TIMEOUT_MS / MSEC_PER_SEC;
 
-	gunyah_wdt_stop(wdd);
+	if (early_timeout && atomic_cmpxchg(&gunyah_wdt_early_armed, 0, 1) == 0) {
+		unsigned int max_sec = GUNYAH_WDT_MAX_HW_TIMEOUT_MS / MSEC_PER_SEC;
+
+		wdd->timeout = clamp(early_timeout, wdd->min_timeout, max_sec);
+		ret = gunyah_wdt_start(wdd);
+		if (ret) {
+			dev_warn(dev, "early boot watchdog start failed (%d)\n", ret);
+			atomic_set(&gunyah_wdt_early_armed, 0);
+			gunyah_wdt_stop(wdd);
+		} else {
+			set_bit(WDOG_ACTIVE, &wdd->status);
+			set_bit(WDOG_HW_RUNNING, &wdd->status);
+			dev_info(dev, "early boot watchdog armed (%us)\n",
+				 wdd->timeout);
+		}
+	} else if (!early_timeout) {
+		gunyah_wdt_stop(wdd);
+	}
 	platform_set_drvdata(pdev, wdd);
 	watchdog_set_restart_priority(wdd, 0);
 
