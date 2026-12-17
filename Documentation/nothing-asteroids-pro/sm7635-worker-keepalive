@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Keeps the sm7635 worker running without a model: restarts sprintcx-agy when
+# no agy process is left (after a reboot, a network error or a clean exit).
+set -u
+export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:/usr/local/bin:/usr/bin:/bin"
+export SPRINTCX_AGY_SESSION=sprintcx-agy-sm7635
+WORKTREE="$HOME/github_repos/linux-qualcomm-sm7635"
+ASSIGN="$HOME/.config/sprintcx/agy/phone-takeover-20261212-2335.md"
+STATE_DIR="$HOME/.config/sprintcx/shift/sprintcx-agy-keepalive"
+LOG="$STATE_DIR/log"
+MIN_START_GAP=600
+mkdir -p "$STATE_DIR"
+log() { echo "$(date -Is) $*" >> "$LOG"; }
+
+up=$(cut -d. -f1 /proc/uptime)
+if [ "$up" -lt 180 ]; then log "skip: uptime ${up}s (boot settling or boot loop)"; exit 0; fi
+
+status=$(timeout 20 sprintcx-agy status 2>/dev/null)
+state=$(printf '%s' "$status" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("state",""))' 2>/dev/null)
+[ -n "$state" ] || { log "skip: status unavailable"; exit 0; }
+case "$state" in
+	busy|idle) exit 0 ;;
+esac
+
+live=$(pgrep -u "$(id -u)" -f '[a]gy --input-format stream-json' | wc -l)
+if [ "$state" = "attention" ] && [ "$live" -gt 0 ]; then
+	log "skip: attention with live agy process (supervisor handles)"
+	exit 0
+fi
+
+now=$(date +%s)
+last=$(cat "$STATE_DIR/last-start" 2>/dev/null || echo 0)
+if [ $((now - last)) -lt "$MIN_START_GAP" ]; then log "skip: rate limit (last start $((now - last))s ago)"; exit 0; fi
+
+if ! curl -fsS --max-time 8 -o /dev/null https://github.com 2>/dev/null; then log "skip: no network"; exit 0; fi
+
+cd "$WORKTREE" || { log "skip: worktree missing"; exit 0; }
+if [ -n "$(git status --porcelain)" ]; then
+	git add -A -- . ':!*.img' ':!*.dtb' >> "$LOG" 2>&1
+	git -c user.name="${GIT_AUTHOR_NAME:-omnipha}" -c user.email="${GIT_AUTHOR_EMAIL:-omnipha@mb003}" commit -q -s -m 'WIP: state before worker restart' >> "$LOG" 2>&1
+fi
+timeout 60 sprintcx-agy stop >> "$LOG" 2>&1
+if timeout 90 sprintcx-agy start --assignment "$ASSIGN" --model gemini-4-hydrogen-high "$WORKTREE" >> "$LOG" 2>&1; then
+	echo "$now" > "$STATE_DIR/last-start"
+	log "started worker (previous state: $state)"
+else
+	log "start failed (previous state: $state)"
+fi
