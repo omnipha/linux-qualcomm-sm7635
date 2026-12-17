@@ -13,7 +13,7 @@
 
 ✅ works · 🟡 partial · ⚪ not measured · 🔴 blocked
 
-Measured on one unit (`mb003`), latest suspend measurement on `7.3.0-g46d2e62f7f5a` (`main` `46d2e62f7f5a`) over `#1`–`#43` baseline. Results do not transfer to other units or models.
+Measured on one unit (`mb003`), latest suspend measurement on `7.3.0-ge4787e269944` (`main` `7cfab83b9bd0`) over `#1`–`#43` baseline. Results do not transfer to other units or models.
 
 ## 🧱 Core
 
