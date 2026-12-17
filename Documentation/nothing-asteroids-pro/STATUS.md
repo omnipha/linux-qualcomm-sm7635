@@ -13,7 +13,7 @@
 
 ✅ works · 🟡 partial · ⚪ not measured · 🔴 blocked
 
-Measured on one unit (`mb003`), kernel `7.3.0-gf074b9428aad` (`main` `acd5804cfddc`) and `#1`–`#43` builds. Results do not transfer to other units or models.
+Measured on one unit (`mb003`), latest suspend measurement on `7.3.0-g46d2e62f7f5a` (`main` `46d2e62f7f5a`) over `#1`–`#43` baseline. Results do not transfer to other units or models.
 
 ## 🧱 Core
 
@@ -25,7 +25,7 @@ Measured on one unit (`mb003`), kernel `7.3.0-gf074b9428aad` (`main` `acd5804cfd
 | ✅ | CPU, thermal, bwmon | 8 CPUs, 3 cpufreq policies, 44 thermal zones, LLCC bwmon | |
 | ✅ | Crash logs, TRNG | `pstore` / `ramoops`, `qcom_rng` hardware TRNG | |
 | ✅ | Compute DSP | CDSP PAS `remoteproc2`, `/dev/fastrpc-cdsp` | |
-| 🟡 | System suspend | CPUidle OSI + `qcom_stats` active; `s2idle`/deep in progress | [#44](https://github.com/omnipha/linux-qualcomm-sm7635/issues/44) |
+| 🟡 | System suspend | `s2idle` + `deep` pass (`apss` + `cx-ret`); `aosd`/`cxsd`/`ddr` = 0 | [#44](https://github.com/omnipha/linux-qualcomm-sm7635/issues/44) |
 
 ## 🖥️ Display and input
 
