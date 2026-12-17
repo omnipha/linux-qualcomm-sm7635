@@ -58,7 +58,7 @@ Measured on one unit (`mb003`), latest measurements on `7.3.0-ge4f4e07ebacd` (`m
 | ✅ | Video codec | `qcom-iris` H.264/HEVC hardware encode and decode | |
 | ✅ | Flash, glyph LEDs | `pm7550` flash/torch + `aw20036` 36 glyph LEDs | |
 | ✅ | Cameras | 50MP main/tele/front + 8MP UW raw RDI, 2 VCMs, 4 EEPROMs | |
-| 🟡 | Camera ISP, apps | Raw RDI only; no ISP debayer, `libcamera`, or `v4l2-flash` | [#54](https://github.com/omnipha/linux-qualcomm-sm7635/issues/54) |
+| 🟡 | Camera ISP, apps | `libcamera` `0.7.1` `simple` raw capture verified (4/4); SoftISP (`system_heap`)/`v4l2-flash` reboot pending | [#54](https://github.com/omnipha/linux-qualcomm-sm7635/issues/54) |
 | ✅ | Battery, charger | `qcom-battmgr`, charging, `spmi-adc5-gen3` 24/27 channels | |
 | ✅ | Sensors | ADSP `hexagonrpcd` + `libssc` + `iio-sensor-proxy` (`accel`, `gyro`, `mag`, `ALS`, `prox`) | |
 

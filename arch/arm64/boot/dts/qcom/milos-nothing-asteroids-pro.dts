@@ -1073,6 +1073,11 @@
 	};
 };
 
+&pm7550_flash {
+	pm7550_flash_led0: led-0 {
+	};
+};
+
 &cci0 {
 	status = "okay";
 };
@@ -1096,6 +1101,7 @@
 		vddd-supply = <&WL_LDO1>;
 		vddio-supply = <&WL_LDO4>;
 		lens-focus = <&aw86016>;
+		flash-leds = <&pm7550_flash_led0>;
 
 		orientation = <1>;
 		rotation = <90>;

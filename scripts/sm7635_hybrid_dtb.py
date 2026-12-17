@@ -2992,6 +2992,7 @@ def patch_cdsp(dts: str) -> str:
 def patch_flash_led(dts: str) -> str:
     """Replace stock qcom,flash_led@ee00 under pmxr2230@1 with mainline leds-qcom-flash node."""
     flash_ph = get_phandle(dts, r'^\t\t\t\tqcom,flash_led@ee00 \{$')
+    (ph_flash_led0,) = next_phandles(dts, 1)
     flash_new = f"""\t\t\t\tled-controller@ee00 {{
 \t\t\t\t\tcompatible = "qcom,pm7550-flash-led", "qcom,spmi-flash-led";
 \t\t\t\t\treg = <0xee00>;
@@ -3005,9 +3006,18 @@ def patch_flash_led(dts: str) -> str:
 \t\t\t\t\t\tled-max-microamp = <0x55730>;
 \t\t\t\t\t\tflash-max-microamp = <0x16e360>;
 \t\t\t\t\t\tflash-max-timeout-us = <0x61a80>;
+\t\t\t\t\t\tphandle = <{ph_flash_led0}>;
 \t\t\t\t\t}};
 \t\t\t\t}};"""
     dts = replace_node_block(dts, r'^\t\t\t\tqcom,flash_led@ee00 \{$', flash_new)
+    dts, cam_n = re.subn(
+        r'(\t\t\t\t\tcompatible = "samsung,s5kgnj";[\s\S]*?\tlens-focus = <[^>]+>;\n)',
+        rf'\1\t\t\t\t\tflash-leds = <{ph_flash_led0}>;\n',
+        dts,
+        count=1,
+    )
+    if cam_n != 1:
+        raise SystemExit("failed to add flash-leds to s5kgnj node")
     dts = re.sub(
         r'^\t\tpmxr2230_(?:flash[0-3]|torch[0-3]|switch[0-2]) = "[^"]+";\n',
         '',
