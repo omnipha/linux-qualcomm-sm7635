@@ -1,0 +1,237 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Manage persistent Slot B automatic rollback guard (/var/lib/sm7635-guard).
+set -eu
+
+GUARD_DIR="${SM7635_GUARD_DIR:-/var/lib/sm7635-guard}"
+FALLBACK_DIR="${GUARD_DIR}/fallback"
+STATE_FILE="${GUARD_DIR}/state"
+
+BOOT_DEV="/dev/sde40"
+VBOOT_DEV="/dev/sde51"
+IBOOT_DEV="/dev/sde55"
+
+die() {
+	printf 'sm7635-guard: error: %s\n' "$*" >&2
+	exit 1
+}
+
+need_root() {
+	[ "$(id -u)" -eq 0 ] || die "must run as root"
+}
+
+check_part() {
+	dev="$1"
+	label="$2"
+	[ -b "$dev" ] || die "missing block device $dev"
+	grep -qx "PARTNAME=${label}" "/sys/class/block/${dev##*/}/uevent" 2>/dev/null || \
+		die "$dev is not PARTNAME=$label"
+}
+
+hash_file() {
+	sha256sum "$1" | awk '{print $1}'
+}
+
+read_state() {
+	G_MODE="idle"
+	G_TARGET=""
+	G_ATTEMPTS=0
+	G_MAX_ATTEMPTS=1
+	G_GOOD_BOOT=""
+	G_GOOD_VBOOT=""
+	G_GOOD_IBOOT=""
+	G_EXP_BOOT=""
+	G_EXP_VBOOT=""
+	G_EXP_IBOOT=""
+	G_RB_STATUS=""
+	G_ARMED_UTC=""
+	G_CONFIRMED_UTC=""
+	G_NOTE=""
+	[ -f "$STATE_FILE" ] || return 0
+	while IFS='=' read -r k v; do
+		case "$k" in
+			MODE) G_MODE="$v" ;;
+			TARGET) G_TARGET="$v" ;;
+			ATTEMPTS) G_ATTEMPTS="$v" ;;
+			MAX_ATTEMPTS) G_MAX_ATTEMPTS="$v" ;;
+			GOOD_BOOT_SHA256) G_GOOD_BOOT="$v" ;;
+			GOOD_VENDOR_BOOT_SHA256) G_GOOD_VBOOT="$v" ;;
+			GOOD_INIT_BOOT_SHA256) G_GOOD_IBOOT="$v" ;;
+			EXP_BOOT_SHA256) G_EXP_BOOT="$v" ;;
+			EXP_VENDOR_BOOT_SHA256) G_EXP_VBOOT="$v" ;;
+			EXP_INIT_BOOT_SHA256) G_EXP_IBOOT="$v" ;;
+			ROLLBACK_STATUS) G_RB_STATUS="$v" ;;
+			ARMED_UTC) G_ARMED_UTC="$v" ;;
+			CONFIRMED_UTC) G_CONFIRMED_UTC="$v" ;;
+			NOTE) G_NOTE="$v" ;;
+		esac
+	done < "$STATE_FILE"
+}
+
+write_state() {
+	mkdir -p "$GUARD_DIR" "$FALLBACK_DIR"
+	cat > "${STATE_FILE}.tmp" <<EOF
+MODE=${G_MODE}
+TARGET=${G_TARGET}
+ATTEMPTS=${G_ATTEMPTS}
+MAX_ATTEMPTS=${G_MAX_ATTEMPTS}
+GOOD_BOOT_SHA256=${G_GOOD_BOOT}
+GOOD_VENDOR_BOOT_SHA256=${G_GOOD_VBOOT}
+GOOD_INIT_BOOT_SHA256=${G_GOOD_IBOOT}
+EXP_BOOT_SHA256=${G_EXP_BOOT}
+EXP_VENDOR_BOOT_SHA256=${G_EXP_VBOOT}
+EXP_INIT_BOOT_SHA256=${G_EXP_IBOOT}
+ROLLBACK_STATUS=${G_RB_STATUS}
+ARMED_UTC=${G_ARMED_UTC}
+CONFIRMED_UTC=${G_CONFIRMED_UTC}
+NOTE=${G_NOTE}
+EOF
+	mv -f "${STATE_FILE}.tmp" "$STATE_FILE"
+	sync
+}
+
+snapshot_one() {
+	dev="$1"
+	label="$2"
+	out="$3"
+	check_part "$dev" "$label"
+	tmp="${out}.tmp"
+	dd if="$dev" of="$tmp" bs=4M status=none
+	sync
+	dev_sha=$(hash_file "$dev")
+	file_sha=$(hash_file "$tmp")
+	[ "$dev_sha" = "$file_sha" ] || die "snapshot sha256 mismatch for $label ($file_sha != $dev_sha)"
+	mv -f "$tmp" "$out"
+	printf '%s\n' "$file_sha"
+}
+
+cmd_snapshot() {
+	need_root
+	force=0
+	if [ "${1:-}" = "--force" ]; then
+		force=1
+	fi
+	read_state
+	if [ "$force" -eq 0 ] && [ "$G_MODE" = "armed" ]; then
+		die "refusing to overwrite fallback while MODE=armed (pass --force if intentional)"
+	fi
+	mkdir -p "$FALLBACK_DIR"
+	b_sha=$(snapshot_one "$BOOT_DEV" "boot_b" "${FALLBACK_DIR}/boot_b.img")
+	v_sha=$(snapshot_one "$VBOOT_DEV" "vendor_boot_b" "${FALLBACK_DIR}/vendor_boot_b.img")
+	i_sha=$(snapshot_one "$IBOOT_DEV" "init_boot_b" "${FALLBACK_DIR}/init_boot_b.img")
+	(
+		cd "$FALLBACK_DIR"
+		sha256sum boot_b.img vendor_boot_b.img init_boot_b.img > SHA256SUMS.tmp
+		mv -f SHA256SUMS.tmp SHA256SUMS
+	)
+	sync
+	echo "Snapshotted Slot B fallbacks:"
+	echo "  boot_b:        $b_sha"
+	echo "  vendor_boot_b: $v_sha"
+	echo "  init_boot_b:   $i_sha"
+}
+
+cmd_arm() {
+	need_root
+	[ "$#" -ge 1 ] || die "usage: sm7635-guard arm <vendor_boot_b|boot_b|init_boot_b|both|all> [--max-attempts N] [--exp-boot PATH] [--exp-vendor-boot PATH] [--exp-init-boot PATH] [--note TEXT]"
+	target="$1"
+	shift
+	case "$target" in
+		vendor_boot_b|boot_b|init_boot_b|both|all) ;;
+		*) die "invalid target: $target" ;;
+	esac
+
+	max_attempts=1
+	exp_boot=""
+	exp_vboot=""
+	exp_iboot=""
+	note=""
+	refresh_fb=0
+	while [ "$#" -gt 0 ]; do
+		case "$1" in
+			--max-attempts) max_attempts="$2"; shift 2 ;;
+			--exp-boot) exp_boot="$2"; shift 2 ;;
+			--exp-vendor-boot) exp_vboot="$2"; shift 2 ;;
+			--exp-init-boot) exp_iboot="$2"; shift 2 ;;
+			--note) note="$2"; shift 2 ;;
+			--snapshot) refresh_fb=1; shift ;;
+			*) die "unknown option: $1" ;;
+		esac
+	done
+
+	if [ "$refresh_fb" -eq 1 ] || [ ! -s "${FALLBACK_DIR}/boot_b.img" ] || [ ! -s "${FALLBACK_DIR}/vendor_boot_b.img" ] || [ ! -s "${FALLBACK_DIR}/init_boot_b.img" ]; then
+		cmd_snapshot
+	fi
+
+	good_boot=$(hash_file "${FALLBACK_DIR}/boot_b.img")
+	good_vboot=$(hash_file "${FALLBACK_DIR}/vendor_boot_b.img")
+	good_iboot=$(hash_file "${FALLBACK_DIR}/init_boot_b.img")
+	if [ -f "${FALLBACK_DIR}/SHA256SUMS" ]; then
+		(cd "$FALLBACK_DIR" && sha256sum -c SHA256SUMS >/dev/null) || die "fallback SHA256SUMS verification failed"
+	fi
+
+	G_MODE="armed"
+	G_TARGET="$target"
+	G_ATTEMPTS=0
+	G_MAX_ATTEMPTS="$max_attempts"
+	G_GOOD_BOOT="$good_boot"
+	G_GOOD_VBOOT="$good_vboot"
+	G_GOOD_IBOOT="$good_iboot"
+	G_EXP_BOOT=""
+	G_EXP_VBOOT=""
+	G_EXP_IBOOT=""
+	[ -n "$exp_boot" ] && G_EXP_BOOT=$(hash_file "$exp_boot")
+	[ -n "$exp_vboot" ] && G_EXP_VBOOT=$(hash_file "$exp_vboot")
+	[ -n "$exp_iboot" ] && G_EXP_IBOOT=$(hash_file "$exp_iboot")
+	G_RB_STATUS=""
+	G_ARMED_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+	G_CONFIRMED_UTC=""
+	G_NOTE=$(printf '%s' "$note" | tr '\n' ' ')
+	write_state
+	echo "Armed sm7635-guard for target=${G_TARGET} max_attempts=${G_MAX_ATTEMPTS}"
+}
+
+cmd_confirm() {
+	need_root
+	read_state
+	if [ "$G_MODE" != "armed" ]; then
+		echo "sm7635-guard: MODE=${G_MODE} (not armed; nothing to confirm)"
+		return 0
+	fi
+	G_MODE="confirmed"
+	G_CONFIRMED_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+	write_state
+	echo "Confirmed experimental boot (attempts=${G_ATTEMPTS}/${G_MAX_ATTEMPTS})"
+}
+
+cmd_disarm() {
+	need_root
+	read_state
+	G_MODE="idle"
+	write_state
+	echo "Disarmed sm7635-guard"
+}
+
+cmd_status() {
+	read_state
+	echo "State file: $STATE_FILE"
+	if [ -f "$STATE_FILE" ]; then
+		cat "$STATE_FILE"
+	else
+		echo "(not initialized)"
+	fi
+	if [ -d "${GUARD_DIR}/last-failure" ]; then
+		echo "Last failure artifacts:"
+		ls -lh "${GUARD_DIR}/last-failure"
+	fi
+}
+
+case "${1:-status}" in
+	snapshot) shift; cmd_snapshot "$@" ;;
+	arm) shift; cmd_arm "$@" ;;
+	confirm) shift; cmd_confirm "$@" ;;
+	disarm) shift; cmd_disarm "$@" ;;
+	status) shift; cmd_status "$@" ;;
+	*) die "usage: sm7635-guard <snapshot|arm|confirm|disarm|status> ..." ;;
+esac

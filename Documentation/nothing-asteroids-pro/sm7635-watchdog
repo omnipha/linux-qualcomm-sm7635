@@ -1,0 +1,52 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -u
+export PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+
+STATE_FILE="/var/lib/sm7635-guard/state"
+
+guard_mode() {
+	[ -r "$STATE_FILE" ] || return 0
+	awk -F= '$1 == "MODE" { print $2; exit }' "$STATE_FILE" 2>/dev/null
+}
+
+# If an experimental boot is armed, enforce a shorter confirmation deadline
+# and reboot to trigger automatic initramfs rollback if it fails to confirm.
+if [ "$(guard_mode)" = "armed" ]; then
+	waited=0
+	while [ "$waited" -lt 180 ]; do
+		if [ "$(guard_mode)" != "armed" ]; then
+			break
+		fi
+		sleep 5
+		waited=$((waited + 5))
+	done
+	if [ "$(guard_mode)" = "armed" ]; then
+		logger -t sm7635-watchdog "armed experimental boot did not confirm within 180s; rebooting for automatic rollback" 2>/dev/null || true
+		sync
+		exec /sbin/reboot -f
+	fi
+fi
+
+timeout_s=600
+if [ -r /proc/cmdline ]; then
+	for arg in $(cat /proc/cmdline); do
+		case "$arg" in
+			sm7635_watchdog=*) timeout_s="${arg#sm7635_watchdog=}" ;;
+		esac
+	done
+fi
+case "$timeout_s" in
+	''|*[!0-9]*|0) exit 0 ;;
+esac
+
+sleep "$timeout_s"
+if [ -e /run/keep ] || [ -e /tmp/keep ]; then
+	exit 0
+fi
+
+logger -t sm7635-watchdog "watchdog expired (${timeout_s}s) without /run/keep; returning to fastboot" 2>/dev/null || true
+if [ -x /sbin/reboot-bootloader ]; then
+	exec /sbin/reboot-bootloader 2
+fi
+exec /usr/local/sbin/sm7635-reboot-bootloader 2

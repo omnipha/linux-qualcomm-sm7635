@@ -58,6 +58,7 @@ watchdog_s=600
 panic_on_no_udc=0
 sm7635_root="/dev/sda13"
 sm7635_no_switch=0
+sm7635_no_guard=0
 for arg in $(cat /proc/cmdline 2>/dev/null || true); do
 	case "$arg" in
 		sm7635_watchdog=*) watchdog_s="${arg#sm7635_watchdog=}" ;;
@@ -65,6 +66,7 @@ for arg in $(cat /proc/cmdline 2>/dev/null || true); do
 		panic_on_no_udc=1) panic_on_no_udc=1 ;;
 		sm7635_root=*) sm7635_root="${arg#sm7635_root=}" ;;
 		sm7635_no_switch=1) sm7635_no_switch=1 ;;
+		sm7635_no_guard=1) sm7635_no_guard=1 ;;
 	esac
 done
 WATCHDOG_PID=""
@@ -144,6 +146,208 @@ do_switch_root() {
 	mount --move /newroot/dev /dev 2>/dev/null || true
 }
 
+clear_early_fastboot_guard() {
+	for _nv in /sys/devices/platform/soc/*qcom,spmi/spmi-0/0-00/*sdam@7100*/spmi_sdam*/nvmem; do
+		[ -w "$_nv" ] || continue
+		if dd if=/dev/zero of="$_nv" bs=1 seek=72 count=1 conv=notrunc 2>/dev/null; then
+			log 'boot-guard: cleared early bootloader reboot reason (0x48=0x00)'
+		fi
+	done
+	for _wd in /dev/watchdog0 /dev/watchdog1; do
+		[ -c "$_wd" ] || continue
+		_st=$(cat "/sys/class/watchdog/${_wd##*/}/state" 2>/dev/null || echo "")
+		if [ "$_st" = "active" ]; then
+			printf 'V' > "$_wd" 2>/dev/null || true
+			log "boot-guard: disarmed early hardware watchdog ${_wd##*/}"
+		fi
+	done
+}
+
+guard_write_state() {
+	_state_file="$1"
+	cat > "${_state_file}.tmp" <<EOF
+MODE=${G_MODE}
+TARGET=${G_TARGET}
+ATTEMPTS=${G_ATTEMPTS}
+MAX_ATTEMPTS=${G_MAX_ATTEMPTS}
+GOOD_BOOT_SHA256=${G_GOOD_BOOT}
+GOOD_VENDOR_BOOT_SHA256=${G_GOOD_VBOOT}
+GOOD_INIT_BOOT_SHA256=${G_GOOD_IBOOT}
+EXP_BOOT_SHA256=${G_EXP_BOOT}
+EXP_VENDOR_BOOT_SHA256=${G_EXP_VBOOT}
+EXP_INIT_BOOT_SHA256=${G_EXP_IBOOT}
+ROLLBACK_STATUS=${G_RB_STATUS}
+ARMED_UTC=${G_ARMED_UTC}
+CONFIRMED_UTC=${G_CONFIRMED_UTC}
+NOTE=${G_NOTE}
+EOF
+	mv -f "${_state_file}.tmp" "$_state_file"
+	sync
+}
+
+guard_hash_prefix() {
+	_dev="$1"
+	_sz="$2"
+	_part_sec=$(cat "/sys/class/block/${_dev##*/}/size" 2>/dev/null || echo 0)
+	_part_sz=$((_part_sec * 512))
+	if [ "$_sz" -eq "$_part_sz" ]; then
+		sha256sum "$_dev" 2>/dev/null | awk '{print $1}'
+	else
+		dd if="$_dev" bs=4096 count=$((_sz / 4096)) 2>/dev/null | sha256sum 2>/dev/null | awk '{print $1}'
+	fi
+}
+
+guard_restore_part() {
+	_dev="$1"
+	_label="$2"
+	_good_sha="$3"
+	_fb_img="$4"
+
+	[ -n "$_good_sha" ] || return 0
+	if [ ! -s "$_fb_img" ]; then
+		log "boot-guard: ERROR missing fallback $_fb_img for $_label"
+		return 1
+	fi
+	if ! grep -qx "PARTNAME=${_label}" "/sys/class/block/${_dev##*/}/uevent" 2>/dev/null; then
+		log "boot-guard: ERROR ${_dev} PARTNAME != ${_label}"
+		return 1
+	fi
+	_fb_sz=$(wc -c < "$_fb_img" 2>/dev/null || echo 0)
+	_part_sec=$(cat "/sys/class/block/${_dev##*/}/size" 2>/dev/null || echo 0)
+	_part_sz=$((_part_sec * 512))
+	if [ "$_fb_sz" -le 0 ] || [ "$_fb_sz" -gt "$_part_sz" ] || [ $((_fb_sz % 4096)) -ne 0 ]; then
+		log "boot-guard: ERROR invalid fallback size ${_fb_sz} vs ${_part_sz} for ${_label}"
+		return 1
+	fi
+	_cur_sha=$(guard_hash_prefix "$_dev" "$_fb_sz")
+	if [ "$_cur_sha" = "$_good_sha" ]; then
+		log "boot-guard: ${_label} already matches fallback (${_good_sha})"
+		return 0
+	fi
+	_fb_sha=$(sha256sum "$_fb_img" 2>/dev/null | awk '{print $1}')
+	if [ "$_fb_sha" != "$_good_sha" ]; then
+		log "boot-guard: ERROR fallback ${_fb_img} sha256 ${_fb_sha} != ${_good_sha}"
+		return 1
+	fi
+	log "boot-guard: restoring ${_label} (${_dev}) from ${_fb_img}"
+	if ! dd if="$_fb_img" of="$_dev" bs=4194304 conv=fsync 2>/run/guard-dd.log; then
+		log "boot-guard: ERROR dd failed for ${_label}"
+		return 1
+	fi
+	sync
+	echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
+	_rb_sha=$(guard_hash_prefix "$_dev" "$_fb_sz")
+	if [ "$_rb_sha" != "$_good_sha" ]; then
+		log "boot-guard: ERROR ${_label} readback ${_rb_sha} != ${_good_sha}"
+		return 1
+	fi
+	log "boot-guard: restored ${_label} OK (${_rb_sha})"
+	return 0
+}
+
+guard_handle_newroot() {
+	_gdir="/newroot/var/lib/sm7635-guard"
+	_gstate="${_gdir}/state"
+	if [ "$sm7635_no_guard" -eq 1 ] || [ ! -f "$_gstate" ]; then
+		clear_early_fastboot_guard
+		return 0
+	fi
+
+	G_MODE=""
+	G_TARGET=""
+	G_ATTEMPTS=0
+	G_MAX_ATTEMPTS=1
+	G_GOOD_BOOT=""
+	G_GOOD_VBOOT=""
+	G_GOOD_IBOOT=""
+	G_EXP_BOOT=""
+	G_EXP_VBOOT=""
+	G_EXP_IBOOT=""
+	G_RB_STATUS=""
+	G_ARMED_UTC=""
+	G_CONFIRMED_UTC=""
+	G_NOTE=""
+	while IFS='=' read -r _k _v; do
+		case "$_k" in
+			MODE) G_MODE="$_v" ;;
+			TARGET) G_TARGET="$_v" ;;
+			ATTEMPTS) G_ATTEMPTS="$_v" ;;
+			MAX_ATTEMPTS) G_MAX_ATTEMPTS="$_v" ;;
+			GOOD_BOOT_SHA256) G_GOOD_BOOT="$_v" ;;
+			GOOD_VENDOR_BOOT_SHA256) G_GOOD_VBOOT="$_v" ;;
+			GOOD_INIT_BOOT_SHA256) G_GOOD_IBOOT="$_v" ;;
+			EXP_BOOT_SHA256) G_EXP_BOOT="$_v" ;;
+			EXP_VENDOR_BOOT_SHA256) G_EXP_VBOOT="$_v" ;;
+			EXP_INIT_BOOT_SHA256) G_EXP_IBOOT="$_v" ;;
+			ROLLBACK_STATUS) G_RB_STATUS="$_v" ;;
+			ARMED_UTC) G_ARMED_UTC="$_v" ;;
+			CONFIRMED_UTC) G_CONFIRMED_UTC="$_v" ;;
+			NOTE) G_NOTE="$_v" ;;
+		esac
+	done < "$_gstate"
+
+	if [ "$G_MODE" != "armed" ]; then
+		clear_early_fastboot_guard
+		return 0
+	fi
+
+	case "$G_ATTEMPTS" in ''|*[!0-9]*) G_ATTEMPTS=0 ;; esac
+	case "$G_MAX_ATTEMPTS" in ''|*[!0-9]*|0) G_MAX_ATTEMPTS=1 ;; esac
+
+	if [ "$G_ATTEMPTS" -lt "$G_MAX_ATTEMPTS" ]; then
+		G_ATTEMPTS=$((G_ATTEMPTS + 1))
+		guard_write_state "$_gstate"
+		clear_early_fastboot_guard
+		log "boot-guard: armed attempt ${G_ATTEMPTS}/${G_MAX_ATTEMPTS} (target=${G_TARGET:-unknown})"
+		return 0
+	fi
+
+	log "boot-guard: EXPERIMENTAL BOOT FAILED (${G_ATTEMPTS}/${G_MAX_ATTEMPTS}); rolling back"
+	if [ -d "${_gdir}/last-failure" ]; then
+		rm -rf "${_gdir}/last-failure.prev" 2>/dev/null || true
+		mv "${_gdir}/last-failure" "${_gdir}/last-failure.prev" 2>/dev/null || true
+	fi
+	mkdir -p "${_gdir}/last-failure"
+	for _pf in /run/pstore/*; do
+		[ -e "$_pf" ] && cp -a "$_pf" "${_gdir}/last-failure/" 2>/dev/null || true
+	done
+	dmesg > "${_gdir}/last-failure/rollback-boot-dmesg.txt" 2>/dev/null || true
+
+	for _w in $(seq 1 50); do
+		[ -b /dev/sde40 ] && [ -b /dev/sde51 ] && [ -b /dev/sde55 ] && break
+		sleep 0.1
+	done
+
+	_rb_ok=1
+	guard_restore_part /dev/sde51 vendor_boot_b "$G_GOOD_VBOOT" "${_gdir}/fallback/vendor_boot_b.img" || _rb_ok=0
+	guard_restore_part /dev/sde40 boot_b "$G_GOOD_BOOT" "${_gdir}/fallback/boot_b.img" || _rb_ok=0
+	case "$G_TARGET" in
+		*init_boot_b*|all)
+			guard_restore_part /dev/sde55 init_boot_b "$G_GOOD_IBOOT" "${_gdir}/fallback/init_boot_b.img" || _rb_ok=0
+			;;
+	esac
+
+	if [ "$_rb_ok" -eq 1 ]; then
+		G_MODE="rolled_back"
+		G_RB_STATUS="ok"
+		guard_write_state "$_gstate"
+		clear_early_fastboot_guard
+		umount /newroot 2>/dev/null || true
+		sync
+		log 'boot-guard: rollback OK; rebooting into known-good Slot B'
+		sleep 1
+		exec /bin/reboot -f
+	else
+		G_MODE="rollback_failed"
+		G_RB_STATUS="error"
+		guard_write_state "$_gstate"
+		umount /newroot 2>/dev/null || true
+		sync
+		log 'boot-guard: rollback FAILED; entering bootloader fastboot'
+		exec /sbin/reboot-bootloader 2
+	fi
+}
+
 # Try persistent ext4 rootfs on userdata (/dev/sda13) unless sm7635_no_switch=1.
 if [ "$sm7635_no_switch" -eq 0 ] && [ -n "$sm7635_root" ] && [ -x /bin/switch_root ]; then
 	for _w in $(seq 1 50); do
@@ -153,6 +357,7 @@ if [ "$sm7635_no_switch" -eq 0 ] && [ -n "$sm7635_root" ] && [ -x /bin/switch_ro
 	if [ -b "$sm7635_root" ]; then
 		mkdir -p /newroot
 		if mount -t ext4 -o rw,relatime "$sm7635_root" /newroot 2>/run/root-mount.log; then
+			guard_handle_newroot
 			if [ -f /newroot/.apply-debian-next ] && [ -x /newroot/.debian-root-final/usr/lib/systemd/systemd ]; then
 				log "Applying staged rootfs update on $sm7635_root"
 				rm -rf /newroot/.prev-rootfs 2>/dev/null || true

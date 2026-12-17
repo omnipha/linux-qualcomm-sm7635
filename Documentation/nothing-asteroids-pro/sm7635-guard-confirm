@@ -1,0 +1,37 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Confirm an armed experimental boot once Debian multi-user, SSH, and a
+# management network interface survive a 30s post-boot stability hold.
+set -eu
+export PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+
+STATE_FILE="/var/lib/sm7635-guard/state"
+[ -r "$STATE_FILE" ] || exit 0
+mode=$(awk -F= '$1 == "MODE" { print $2; exit }' "$STATE_FILE" 2>/dev/null || true)
+[ "$mode" = "armed" ] || exit 0
+
+sleep 30
+
+i=0
+while [ "$i" -lt 12 ]; do
+	sys_state=$(systemctl is-system-running 2>/dev/null || true)
+	failed_cnt=$(systemctl list-units --state=failed --no-legend 2>/dev/null | wc -l)
+	ssh_ok=0
+	systemctl is-active --quiet ssh.service 2>/dev/null && ssh_ok=1
+	net_ok=0
+	for iface in usb0 wlan0; do
+		if [ -d "/sys/class/net/${iface}" ] && ip link show dev "$iface" 2>/dev/null | grep -q 'UP'; then
+			net_ok=1
+			break
+		fi
+	done
+	if [ -e /run/keep ] && [ "$ssh_ok" -eq 1 ] && [ "$net_ok" -eq 1 ] && [ "$failed_cnt" -eq 0 ] && { [ "$sys_state" = "running" ] || [ "$sys_state" = "starting" ]; }; then
+		exec /usr/local/sbin/sm7635-guard confirm
+	fi
+	sleep 5
+	i=$((i + 1))
+done
+
+logger -t sm7635-guard-confirm "boot health check not satisfied (sys=${sys_state:-unknown}); leaving armed for watchdog rollback"
+exit 1
