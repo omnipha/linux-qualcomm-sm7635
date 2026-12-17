@@ -1383,6 +1383,41 @@ static int wcd9378_suspend(struct device *dev)
 	return 0;
 }
 
+static int wcd9378_suspend_late(struct device *dev)
+{
+	struct wcd9378_priv *wcd9378 = dev_get_drvdata(dev);
+
+	if (!wcd9378->component || !wcd9378->txdev || !wcd9378->regmap)
+		return 0;
+
+	/* Hold codec in reset once both SoundWire masters have suspended. */
+	gpiod_set_value(wcd9378->reset_gpio, 1);
+
+	return 0;
+}
+
+static int wcd9378_resume_early(struct device *dev)
+{
+	struct wcd9378_priv *wcd9378 = dev_get_drvdata(dev);
+
+	if (!wcd9378->component || !wcd9378->txdev || !wcd9378->regmap)
+		return 0;
+
+	/*
+	 * Keep regcache dirty and cache-only across reset release so
+	 * wcd_update_status() re-syncs all registers once the TX slave
+	 * re-attaches after the SoundWire masters resume.
+	 */
+	regcache_cache_only(wcd9378->regmap, true);
+	regcache_mark_dirty(wcd9378->regmap);
+
+	usleep_range(20, 30);
+	gpiod_set_value(wcd9378->reset_gpio, 0);
+	usleep_range(1000, 1100);
+
+	return 0;
+}
+
 static int wcd9378_resume(struct device *dev)
 {
 	struct wcd9378_priv *wcd9378 = dev_get_drvdata(dev);
@@ -1402,23 +1437,6 @@ static int wcd9378_resume(struct device *dev)
 			rx_sdw = dev_to_sdw_dev(wcd9378->rxdev);
 	}
 
-	/*
-	 * Keep regcache dirty and cache-only across the GPIO reset so
-	 * wcd_update_status() re-syncs all registers once the TX slave
-	 * re-attaches, then re-run analog init and FUNC_ACT boot.
-	 */
-	regcache_cache_only(wcd9378->regmap, true);
-	regcache_mark_dirty(wcd9378->regmap);
-
-	reinit_completion(&wcd9378->tx_sdw_dev->enumeration_complete);
-	reinit_completion(&wcd9378->tx_sdw_dev->initialization_complete);
-	if (rx_sdw) {
-		reinit_completion(&rx_sdw->enumeration_complete);
-		reinit_completion(&rx_sdw->initialization_complete);
-	}
-
-	wcd9378_reset(wcd9378);
-
 	ret = sdw_slave_wait_for_init(wcd9378->tx_sdw_dev, 5000);
 	if (rx_sdw) {
 		if (sdw_slave_wait_for_init(rx_sdw, 5000))
@@ -1437,7 +1455,10 @@ static int wcd9378_resume(struct device *dev)
 	return 0;
 }
 
-static DEFINE_SIMPLE_DEV_PM_OPS(wcd9378_pm_ops, wcd9378_suspend, wcd9378_resume);
+static const struct dev_pm_ops wcd9378_pm_ops = {
+	SYSTEM_SLEEP_PM_OPS(wcd9378_suspend, wcd9378_resume)
+	LATE_SYSTEM_SLEEP_PM_OPS(wcd9378_suspend_late, wcd9378_resume_early)
+};
 
 static const struct of_device_id wcd9378_of_match[] = {
 	{ .compatible = "qcom,wcd9378-codec" },

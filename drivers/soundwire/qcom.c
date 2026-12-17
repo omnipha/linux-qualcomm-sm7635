@@ -1722,6 +1722,8 @@ static void qcom_swrm_remove(struct platform_device *pdev)
 static int __maybe_unused swrm_runtime_resume(struct device *dev)
 {
 	struct qcom_swrm_ctrl *ctrl = dev_get_drvdata(dev);
+	u32 val;
+	bool reset_needed;
 	int ret;
 
 	if (ctrl->wake_irq > 0) {
@@ -1731,8 +1733,16 @@ static int __maybe_unused swrm_runtime_resume(struct device *dev)
 
 	clk_prepare_enable(ctrl->hclk);
 
-	if (ctrl->clock_stop_not_supported) {
+	reset_needed = ctrl->clock_stop_not_supported;
+	if (!reset_needed) {
+		ctrl->reg_read(ctrl, SWRM_COMP_CFG_ADDR, &val);
+		if (!(val & SWRM_COMP_CFG_ENABLE_MSK))
+			reset_needed = true;
+	}
+
+	if (reset_needed) {
 		reinit_completion(&ctrl->enumeration);
+		sdw_clear_slave_status(&ctrl->bus, SDW_UNATTACH_REQUEST_MASTER_RESET);
 		ctrl->reg_write(ctrl, SWRM_COMP_SW_RESET, 0x01);
 		usleep_range(100, 105);
 

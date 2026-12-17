@@ -372,7 +372,7 @@ static int wcd9378_sdw_probe(struct sdw_slave *pdev,
 	pdev->prop.scp_int1_mask = SDW_SCP_INT1_BUS_CLASH |
 				   SDW_SCP_INT1_PARITY;
 	pdev->prop.lane_control_support = true;
-	pdev->prop.simple_clk_stop_capable = true;
+	pdev->prop.clk_stop_mode1 = true;
 	/* The SDCA control space sits above the 16-bit address range */
 	pdev->prop.paging_support = true;
 
@@ -466,6 +466,11 @@ static int wcd9378_sdw_runtime_suspend(struct device *dev)
 static int wcd9378_sdw_runtime_resume(struct device *dev)
 {
 	struct wcd9378_sdw_priv *wcd = dev_get_drvdata(dev);
+	int ret;
+
+	ret = sdw_slave_wait_for_init(wcd->sdev, 5000);
+	if (ret)
+		return ret;
 
 	if (wcd->regmap) {
 		regcache_cache_only(wcd->regmap, false);
