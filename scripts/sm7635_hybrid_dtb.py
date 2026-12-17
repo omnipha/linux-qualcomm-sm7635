@@ -595,6 +595,12 @@ def patch_rpmh_gcc_smmu_usb(dts: str) -> str:
 \t\t\tphandle = <{ssusb_ph}>;
 \t\t}};"""
     dts = replace_node_block(dts, r'^\t\tssusb@a600000 \{$', ssusb_new)
+    for legacy_re in (
+        r'^\t\tssphy@88e8000 \{$',
+        r'^\t\tclock-controller@0 \{$',
+    ):
+        if re.search(legacy_re, dts, flags=re.M):
+            dts = replace_node_block(dts, legacy_re, "")
     return dts
 
 
@@ -758,6 +764,10 @@ def patch_tlmm_and_display(dts: str) -> str:
     dts = replace_node_block(dts, r'^\t\tclock-controller@af00000 \{$', dispcc_new)
 
     for legacy_re in (
+        r'^\t\tqcom,gdsc@af09000 \{$',
+        r'^\t\tqcom,gdsc@af0b000 \{$',
+        r'^\t\tqcom,sde_rscc@af20000 \{$',
+        r'^\t\trsc@af20000 \{$',
         r'^\t\tqcom,mdss_dsi_ctrl0@ae94000 \{$',
         r'^\t\tqcom,mdss_dsi_phy0@ae95500 \{$',
         r'^\t\tqcom,msm-ext-disp \{$',
