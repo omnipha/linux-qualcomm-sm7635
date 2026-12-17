@@ -58,6 +58,23 @@ enum {
 	MICB_DISABLE,
 };
 
+enum wcd9378_hph_mode {
+	CLS_H_INVALID = 0,
+	CLS_H_HIFI,
+	CLS_H_LP,
+	CLS_AB,
+	CLS_H_LOHIFI,
+	CLS_H_ULP,
+	CLS_AB_HIFI,
+	CLS_AB_LP,
+	CLS_AB_LOHIFI,
+};
+
+enum {
+	RX2_HP_MODE = 0,
+	RX2_NORMAL_MODE,
+};
+
 /* sys-usage capability bits (SYS_USAGE_CTRL profile contents) */
 enum {
 	WCD9378_SYS_USAGE_CLASS_AB = 0,
@@ -94,14 +111,25 @@ struct wcd9378_priv {
 	struct wcd_common common;
 	/* micbias refcount lock */
 	struct mutex micb_lock;
+	/* sys_usage_mask / sys_usage lock */
+	struct mutex sys_usage_lock;
 	u8 micb_usage_val[WCD9378_MAX_MICBIAS];
 	int micb_ref[WCD9378_MAX_MICBIAS];
 	int pullup_ref[WCD9378_MAX_MICBIAS];
 	unsigned long sys_usage_mask;
+	int sys_usage;
 	/* per-ADC profile bit and target function, latched at power-up */
 	int tx_sys_bit[3];
 	bool tx_is_jack[3];
 	u32 tx_mode[3];
+	/* RX configuration and active state */
+	u32 hph_mode;
+	u16 hph_gain;
+	u32 rx2_clk_mode;
+	bool comp1_enable;
+	bool comp2_enable;
+	bool ear_using_rx0;
+	bool aux_using_rx1;
 	struct gpio_desc *reset_gpio;
 	struct work_struct ssr_work;
 	struct notifier_block ssr_nb;
@@ -274,6 +302,9 @@ static void wcd9378_io_init(struct snd_soc_component *component)
 				      0x07, 0x05);
 	snd_soc_component_update_bits(component, WCD9378_HPH_DN_T0,
 				      0x07, 0x06);
+	snd_soc_component_update_bits(component, WCD9378_CP_CP_DTOP_CTRL_9,
+				      WCD9378_CP_DISABLE_TWAIT,
+				      WCD9378_CP_DISABLE_TWAIT);
 
 	/* SmartMIC function N powers the micbias SMx_MB_SEL points at */
 	snd_soc_component_update_bits(component, WCD9378_SM0_MB_SEL,
@@ -338,14 +369,20 @@ static int wcd9378_sys_usage_update(struct snd_soc_component *component,
 				    int bit, bool enable)
 {
 	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
-	int i;
+	int i, ret = 0;
+
+	mutex_lock(&wcd9378->sys_usage_lock);
 
 	if (!enable) {
 		clear_bit(bit, &wcd9378->sys_usage_mask);
-		return 0;
+		goto out_unlock;
 	}
 
 	set_bit(bit, &wcd9378->sys_usage_mask);
+
+	if ((wcd9378_sys_usage_profiles[wcd9378->sys_usage] &
+	     wcd9378->sys_usage_mask) == wcd9378->sys_usage_mask)
+		goto out_unlock;
 
 	for (i = 0; i < ARRAY_SIZE(wcd9378_sys_usage_profiles); i++) {
 		if ((wcd9378_sys_usage_profiles[i] & wcd9378->sys_usage_mask) ==
@@ -358,13 +395,17 @@ static int wcd9378_sys_usage_update(struct snd_soc_component *component,
 		dev_err(component->dev,
 			"no sys-usage profile covers active paths (mask %#lx)\n",
 			wcd9378->sys_usage_mask);
-		return -EINVAL;
+		ret = -EINVAL;
+		goto out_unlock;
 	}
 
+	wcd9378->sys_usage = i;
 	snd_soc_component_update_bits(component, WCD9378_SYS_USAGE_CTRL,
 				      WCD9378_SYS_USAGE_CTRL_MASK, i);
 
-	return 0;
+out_unlock:
+	mutex_unlock(&wcd9378->sys_usage_lock);
+	return ret;
 }
 
 static u32 wcd9378_get_mode_val(struct wcd9378_priv *wcd9378, int adc)
@@ -433,6 +474,36 @@ static void wcd9378_swr_clk_indicate(struct wcd9378_priv *wcd9378, bool enable)
 					 BIT(WCD9378_SYS_USAGE_TX0_AMIC2) | \
 					 BIT(WCD9378_SYS_USAGE_TX0_AMIC1))
 
+#define WCD9378_SYS_USAGE_RX_MASK	(BIT(WCD9378_SYS_USAGE_RX2_EAR) | \
+					 BIT(WCD9378_SYS_USAGE_RX2_AUX) | \
+					 BIT(WCD9378_SYS_USAGE_RX1_AUX) | \
+					 BIT(WCD9378_SYS_USAGE_RX0_EAR) | \
+					 BIT(WCD9378_SYS_USAGE_RX0_RX1_HPH))
+
+#define WCD9378_SYS_USAGE_ACTIVE_MASK	(WCD9378_SYS_USAGE_TX_MASK | \
+					 WCD9378_SYS_USAGE_RX_MASK)
+
+static int wcd9378_wait_pde_ps(struct snd_soc_component *component,
+			       u32 act_reg, u8 target_ps, const char *name)
+{
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
+	int retries = 20;
+	u32 val;
+
+	do {
+		val = snd_soc_component_read(component, act_reg);
+		if (val == target_ps)
+			return 0;
+		usleep_range(500, 510);
+	} while (--retries);
+
+	dev_warn(component->dev,
+		 "%s sequencer not in PS%u (act_ps %#x, bus %u Hz)\n",
+		 name, target_ps, val,
+		 wcd9378->tx_sdw_dev->bus->params.curr_dr_freq);
+	return -ETIMEDOUT;
+}
+
 static int wcd9378_tx_sequencer_enable(struct snd_soc_dapm_widget *w,
 				       struct snd_kcontrol *kcontrol,
 				       int event)
@@ -442,7 +513,7 @@ static int wcd9378_tx_sequencer_enable(struct snd_soc_dapm_widget *w,
 	const struct wcd9378_smp_fn *fn;
 	int adc = w->shift;
 	bool is_jack = false;
-	int sys_bit, retries;
+	int sys_bit;
 	u32 val;
 
 	switch (event) {
@@ -491,18 +562,8 @@ static int wcd9378_tx_sequencer_enable(struct snd_soc_dapm_widget *w,
 						      fn->hpf_mask, 0x00);
 
 		/* Wait for the sequencer to reach PS0 */
-		retries = 20;
-		do {
-			val = snd_soc_component_read(component, fn->act_reg);
-			if (val == WCD9378_PDE_PS0_ON)
-				break;
-			usleep_range(500, 510);
-		} while (--retries);
-		if (val != WCD9378_PDE_PS0_ON)
-			dev_warn(component->dev,
-				 "TX%d sequencer not in PS0 (act_ps %#x, bus %u Hz)\n",
-				 adc, val,
-				 wcd9378->tx_sdw_dev->bus->params.curr_dr_freq);
+		wcd9378_wait_pde_ps(component, fn->act_reg, WCD9378_PDE_PS0_ON,
+				    adc == 0 ? "TX0" : (adc == 1 ? "TX1" : "TX2"));
 		break;
 	case SND_SOC_DAPM_POST_PMD:
 		sys_bit = wcd9378->tx_sys_bit[adc];
@@ -524,9 +585,450 @@ static int wcd9378_tx_sequencer_enable(struct snd_soc_dapm_widget *w,
 		wcd9378_sys_usage_update(component, sys_bit, false);
 		wcd9378->tx_sys_bit[adc] = -1;
 
-		if (!(wcd9378->sys_usage_mask & WCD9378_SYS_USAGE_TX_MASK))
+		if (!(wcd9378->sys_usage_mask & WCD9378_SYS_USAGE_ACTIVE_MASK))
 			wcd9378_swr_clk_indicate(wcd9378, false);
 		break;
+	}
+
+	return 0;
+}
+
+static bool wcd9378_hph_is_class_ab(u32 hph_mode)
+{
+	switch (hph_mode) {
+	case CLS_AB:
+	case CLS_AB_HIFI:
+	case CLS_AB_LP:
+	case CLS_AB_LOHIFI:
+		return true;
+	default:
+		return false;
+	}
+}
+
+static u8 wcd9378_get_hph_pwr_level(u32 hph_mode)
+{
+	switch (hph_mode) {
+	case CLS_H_LOHIFI:
+	case CLS_AB_LOHIFI:
+		return WCD9378_HPH_PWR_LOHIFI;
+	case CLS_H_LP:
+	case CLS_AB_LP:
+		return WCD9378_HPH_PWR_LP;
+	case CLS_H_HIFI:
+	case CLS_AB_HIFI:
+		return WCD9378_HPH_PWR_HIFI;
+	case CLS_H_ULP:
+	case CLS_AB:
+	case CLS_H_INVALID:
+	default:
+		return WCD9378_HPH_PWR_ULP;
+	}
+}
+
+static void wcd9378_hph_set_channel_volume(struct snd_soc_component *component)
+{
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
+	u8 msb, lsb;
+
+	if (wcd9378->comp1_enable || wcd9378->comp2_enable)
+		return;
+
+	msb = wcd9378->hph_gain >> 8;
+	lsb = wcd9378->hph_gain & 0xff;
+
+	regmap_write(wcd9378->regmap, WCD9378_SMP_JACK_FU42_CH_VOL_CH1_MSB, msb);
+	regmap_write(wcd9378->regmap, WCD9378_SMP_JACK_FU42_CH_VOL_CH1_LSB, lsb);
+	regmap_write(wcd9378->regmap, WCD9378_SMP_JACK_FU42_CH_VOL_CH2_MSB, msb);
+	regmap_write(wcd9378->regmap, WCD9378_SMP_JACK_FU42_CH_VOL_CH2_LSB, lsb);
+}
+
+static int wcd9378_hph_sequencer_enable(struct snd_soc_dapm_widget *w,
+					struct snd_kcontrol *kcontrol,
+					int event)
+{
+	struct snd_soc_component *component = snd_soc_dapm_to_component(w->dapm);
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
+	bool no_comp = !wcd9378->comp1_enable || !wcd9378->comp2_enable;
+
+	switch (event) {
+	case SND_SOC_DAPM_PRE_PMU:
+		wcd9378_swr_clk_indicate(wcd9378, true);
+		regmap_write(wcd9378->regmap, WCD9378_CMT_GRP_MASK, 0x02);
+
+		if (no_comp) {
+			snd_soc_component_update_bits(component,
+						      WCD9378_HPH_UP_T7,
+						      WCD9378_HPH_SEQ_TIME_MASK,
+						      0x07);
+			snd_soc_component_update_bits(component,
+						      WCD9378_HPH_DN_T1,
+						      WCD9378_HPH_SEQ_TIME_MASK,
+						      0x07);
+		}
+
+		if (wcd9378_hph_is_class_ab(wcd9378->hph_mode))
+			snd_soc_component_update_bits(component,
+						      WCD9378_CP_CP_DTOP_CTRL_14,
+						      WCD9378_CP_OVERRIDE_VREF,
+						      WCD9378_CP_OVERRIDE_VREF);
+
+		snd_soc_component_update_bits(component,
+					      WCD9378_SMP_JACK_IT41_USAGE, 0xff,
+					      wcd9378_get_hph_pwr_level(wcd9378->hph_mode));
+		snd_soc_component_update_bits(component,
+					      WCD9378_SMP_JACK_PDE47_REQ_PS,
+					      0xff, WCD9378_PDE_PS0_ON);
+
+		wcd9378_hph_set_channel_volume(component);
+
+		if (no_comp)
+			usleep_range(26000, 26100);
+		else
+			usleep_range(15000, 15100);
+
+		regmap_write(wcd9378->regmap, WCD9378_SMP_JACK_FU42_MUTE_CH1_CN, 0x00);
+		regmap_write(wcd9378->regmap, WCD9378_SMP_JACK_FU42_MUTE_CH2_CN, 0x00);
+		if (wcd9378->sys_usage == 10)
+			regmap_write(wcd9378->regmap, WCD9378_SMP_AMP_FU23_MUTE, 0x00);
+
+		sdw_write(wcd9378->tx_sdw_dev, SDW_SCP_COMMIT, 0x02);
+
+		wcd9378_wait_pde_ps(component, WCD9378_SMP_JACK_PDE47_ACT_PS,
+				    WCD9378_PDE_PS0_ON, "HPH");
+		break;
+	case SND_SOC_DAPM_POST_PMD:
+		snd_soc_component_update_bits(component,
+					      WCD9378_SMP_JACK_PDE47_REQ_PS,
+					      0xff, WCD9378_PDE_PS3_OFF);
+
+		if (no_comp)
+			usleep_range(30000, 30100);
+		else
+			usleep_range(17000, 17100);
+
+		wcd9378_wait_pde_ps(component, WCD9378_SMP_JACK_PDE47_ACT_PS,
+				    WCD9378_PDE_PS3_OFF, "HPH");
+
+		if (!(wcd9378->sys_usage_mask & WCD9378_SYS_USAGE_RX_MASK)) {
+			regmap_write(wcd9378->regmap,
+				     WCD9378_SMP_JACK_FU42_MUTE_CH1_CN, 0x01);
+			regmap_write(wcd9378->regmap,
+				     WCD9378_SMP_JACK_FU42_MUTE_CH2_CN, 0x01);
+			sdw_write(wcd9378->tx_sdw_dev, SDW_SCP_COMMIT, 0x02);
+		}
+
+		if (wcd9378_hph_is_class_ab(wcd9378->hph_mode))
+			snd_soc_component_update_bits(component,
+						      WCD9378_CP_CP_DTOP_CTRL_14,
+						      WCD9378_CP_OVERRIDE_VREF, 0);
+
+		if (!(wcd9378->sys_usage_mask & WCD9378_SYS_USAGE_ACTIVE_MASK))
+			wcd9378_swr_clk_indicate(wcd9378, false);
+		break;
+	}
+
+	return 0;
+}
+
+static int wcd9378_sa_sequencer_enable(struct snd_soc_dapm_widget *w,
+				       struct snd_kcontrol *kcontrol,
+				       int event)
+{
+	struct snd_soc_component *component = snd_soc_dapm_to_component(w->dapm);
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
+
+	switch (event) {
+	case SND_SOC_DAPM_PRE_PMU:
+		wcd9378_swr_clk_indicate(wcd9378, true);
+		snd_soc_component_update_bits(component,
+					      WCD9378_SMP_AMP_PDE23_REQ_PS,
+					      0xff, WCD9378_PDE_PS0_ON);
+		usleep_range(8600, 8610);
+
+		regmap_write(wcd9378->regmap, WCD9378_SMP_AMP_FU23_MUTE, 0x00);
+		if (wcd9378->sys_usage == 10) {
+			regmap_write(wcd9378->regmap,
+				     WCD9378_SMP_JACK_FU42_MUTE_CH1, 0x00);
+			regmap_write(wcd9378->regmap,
+				     WCD9378_SMP_JACK_FU42_MUTE_CH2, 0x00);
+		}
+		wcd9378_wait_pde_ps(component, WCD9378_SMP_AMP_PDE23_ACT_PS,
+				    WCD9378_PDE_PS0_ON, "SA");
+		break;
+	case SND_SOC_DAPM_POST_PMD:
+		if (!(wcd9378->sys_usage_mask & WCD9378_SYS_USAGE_RX_MASK))
+			regmap_write(wcd9378->regmap,
+				     WCD9378_SMP_AMP_FU23_MUTE, 0x01);
+
+		snd_soc_component_update_bits(component,
+					      WCD9378_SMP_AMP_PDE23_REQ_PS,
+					      0xff, WCD9378_PDE_PS3_OFF);
+		usleep_range(15400, 15410);
+
+		wcd9378_wait_pde_ps(component, WCD9378_SMP_AMP_PDE23_ACT_PS,
+				    WCD9378_PDE_PS3_OFF, "SA");
+
+		if (!(wcd9378->sys_usage_mask & WCD9378_SYS_USAGE_ACTIVE_MASK))
+			wcd9378_swr_clk_indicate(wcd9378, false);
+		break;
+	}
+
+	return 0;
+}
+
+static int wcd9378_codec_hph_dac_event(struct snd_soc_dapm_widget *w,
+				       struct snd_kcontrol *kcontrol,
+				       int event)
+{
+	struct snd_soc_component *component = snd_soc_dapm_to_component(w->dapm);
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
+	bool is_right = w->shift;
+
+	switch (event) {
+	case SND_SOC_DAPM_PRE_PMU:
+		if (wcd9378_sys_usage_update(component,
+					     WCD9378_SYS_USAGE_RX0_RX1_HPH,
+					     true))
+			return -EINVAL;
+
+		snd_soc_component_update_bits(component, WCD9378_HPH_OCP_CTL,
+					      WCD9378_HPH_OCP_FSM_EN |
+					      WCD9378_HPH_SCD_OP_EN,
+					      WCD9378_HPH_OCP_FSM_EN |
+					      WCD9378_HPH_SCD_OP_EN);
+		snd_soc_component_update_bits(component,
+					      WCD9378_CDC_HPH_GAIN_CTL,
+					      is_right ? WCD9378_CDC_HPHR_RX_EN :
+							 WCD9378_CDC_HPHL_RX_EN,
+					      is_right ? WCD9378_CDC_HPHR_RX_EN :
+							 WCD9378_CDC_HPHL_RX_EN);
+		snd_soc_component_update_bits(component,
+					      WCD9378_HPH_RDAC_CLK_CTL1,
+					      WCD9378_HPH_OPAMP_CHOP_CLK_EN, 0);
+
+		if (is_right && wcd9378->comp2_enable)
+			snd_soc_component_update_bits(component,
+						      WCD9378_CDC_COMP_CTL_0,
+						      WCD9378_CDC_HPHR_COMP_EN,
+						      WCD9378_CDC_HPHR_COMP_EN);
+		else if (!is_right && wcd9378->comp1_enable)
+			snd_soc_component_update_bits(component,
+						      WCD9378_CDC_COMP_CTL_0,
+						      WCD9378_CDC_HPHL_COMP_EN,
+						      WCD9378_CDC_HPHL_COMP_EN);
+		break;
+	case SND_SOC_DAPM_POST_PMD:
+		snd_soc_component_update_bits(component, WCD9378_HPH_OCP_CTL,
+					      WCD9378_HPH_OCP_FSM_EN |
+					      WCD9378_HPH_SCD_OP_EN, 0);
+
+		if (is_right &&
+		    !test_bit(WCD9378_SYS_USAGE_RX1_AUX, &wcd9378->sys_usage_mask))
+			snd_soc_component_update_bits(component,
+						      WCD9378_CDC_HPH_GAIN_CTL,
+						      WCD9378_CDC_HPHR_RX_EN, 0);
+		else if (!is_right &&
+			 !test_bit(WCD9378_SYS_USAGE_RX0_EAR,
+				   &wcd9378->sys_usage_mask))
+			snd_soc_component_update_bits(component,
+						      WCD9378_CDC_HPH_GAIN_CTL,
+						      WCD9378_CDC_HPHL_RX_EN, 0);
+
+		if (is_right && wcd9378->comp2_enable)
+			snd_soc_component_update_bits(component,
+						      WCD9378_CDC_COMP_CTL_0,
+						      WCD9378_CDC_HPHR_COMP_EN, 0);
+		else if (!is_right && wcd9378->comp1_enable)
+			snd_soc_component_update_bits(component,
+						      WCD9378_CDC_COMP_CTL_0,
+						      WCD9378_CDC_HPHL_COMP_EN, 0);
+		break;
+	}
+
+	return 0;
+}
+
+static int wcd9378_codec_enable_hph_pa(struct snd_soc_dapm_widget *w,
+				       struct snd_kcontrol *kcontrol,
+				       int event)
+{
+	struct snd_soc_component *component = snd_soc_dapm_to_component(w->dapm);
+
+	if (event == SND_SOC_DAPM_POST_PMD)
+		wcd9378_sys_usage_update(component,
+					 WCD9378_SYS_USAGE_RX0_RX1_HPH, false);
+
+	return 0;
+}
+
+static int wcd9378_codec_ear_dac_event(struct snd_soc_dapm_widget *w,
+				       struct snd_kcontrol *kcontrol,
+				       int event)
+{
+	struct snd_soc_component *component = snd_soc_dapm_to_component(w->dapm);
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
+	bool use_rx2;
+
+	switch (event) {
+	case SND_SOC_DAPM_PRE_PMU:
+		use_rx2 = snd_soc_component_read(component, WCD9378_CDC_AUX_GAIN_CTL) &
+			  WCD9378_CDC_AUX_EN;
+		wcd9378->ear_using_rx0 = !use_rx2;
+
+		snd_soc_component_update_bits(component, WCD9378_ANA_EAR,
+					      WCD9378_ANA_EAR_SHORT_PROT_EN,
+					      WCD9378_ANA_EAR_SHORT_PROT_EN);
+		if (!use_rx2) {
+			if (wcd9378_sys_usage_update(component,
+						     WCD9378_SYS_USAGE_RX0_EAR,
+						     true))
+				return -EINVAL;
+			snd_soc_component_update_bits(component,
+						      WCD9378_CDC_HPH_GAIN_CTL,
+						      WCD9378_CDC_HPHL_RX_EN,
+						      WCD9378_CDC_HPHL_RX_EN);
+			if (wcd9378->comp1_enable)
+				snd_soc_component_update_bits(component,
+							      WCD9378_CDC_COMP_CTL_0,
+							      WCD9378_CDC_EAR_COMP_EN,
+							      WCD9378_CDC_EAR_COMP_EN);
+		} else {
+			if (wcd9378_sys_usage_update(component,
+						     WCD9378_SYS_USAGE_RX2_EAR,
+						     true))
+				return -EINVAL;
+			snd_soc_component_update_bits(component,
+						      WCD9378_SEQ_OVRRIDE_CTL0,
+						      WCD9378_SEQ_CLASSAB_EN_OVR,
+						      WCD9378_SEQ_CLASSAB_EN_OVR);
+			snd_soc_component_update_bits(component,
+						      WCD9378_CP_CP_DTOP_CTRL_14,
+						      WCD9378_CP_OVERRIDE_VREF,
+						      WCD9378_CP_OVERRIDE_VREF);
+			if (wcd9378->rx2_clk_mode)
+				snd_soc_component_update_bits(component,
+							      WCD9378_CDC_PATH_MODE,
+							      WCD9378_CDC_RX2_CLK_RATE,
+							      WCD9378_CDC_RX2_CLK_RATE);
+		}
+		break;
+	case SND_SOC_DAPM_POST_PMD:
+		snd_soc_component_update_bits(component, WCD9378_ANA_EAR,
+					      WCD9378_ANA_EAR_SHORT_PROT_EN, 0);
+		if (wcd9378->ear_using_rx0) {
+			if (!test_bit(WCD9378_SYS_USAGE_RX0_RX1_HPH,
+				      &wcd9378->sys_usage_mask)) {
+				snd_soc_component_update_bits(component,
+							      WCD9378_CDC_HPH_GAIN_CTL,
+							      WCD9378_CDC_HPHL_RX_EN,
+							      0);
+				if (wcd9378->comp1_enable)
+					snd_soc_component_update_bits(component,
+								      WCD9378_CDC_COMP_CTL_0,
+								      WCD9378_CDC_EAR_COMP_EN,
+								      0);
+			}
+		} else {
+			snd_soc_component_update_bits(component,
+						      WCD9378_SEQ_OVRRIDE_CTL0,
+						      WCD9378_SEQ_CLASSAB_EN_OVR, 0);
+			snd_soc_component_update_bits(component,
+						      WCD9378_CP_CP_DTOP_CTRL_14,
+						      WCD9378_CP_OVERRIDE_VREF, 0);
+		}
+		break;
+	}
+
+	return 0;
+}
+
+static int wcd9378_codec_enable_ear_pa(struct snd_soc_dapm_widget *w,
+				       struct snd_kcontrol *kcontrol,
+				       int event)
+{
+	struct snd_soc_component *component = snd_soc_dapm_to_component(w->dapm);
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
+
+	if (event == SND_SOC_DAPM_POST_PMD) {
+		wcd9378_sys_usage_update(component,
+					 wcd9378->ear_using_rx0 ?
+					 WCD9378_SYS_USAGE_RX0_EAR :
+					 WCD9378_SYS_USAGE_RX2_EAR,
+					 false);
+		wcd9378->ear_using_rx0 = false;
+	}
+
+	return 0;
+}
+
+static int wcd9378_codec_aux_dac_event(struct snd_soc_dapm_widget *w,
+				       struct snd_kcontrol *kcontrol,
+				       int event)
+{
+	struct snd_soc_component *component = snd_soc_dapm_to_component(w->dapm);
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
+	bool use_rx2;
+
+	switch (event) {
+	case SND_SOC_DAPM_PRE_PMU:
+		use_rx2 = snd_soc_component_read(component, WCD9378_CDC_AUX_GAIN_CTL) &
+			  WCD9378_CDC_AUX_EN;
+		wcd9378->aux_using_rx1 = !use_rx2;
+
+		snd_soc_component_update_bits(component, WCD9378_AUX_AUXPA,
+					      WCD9378_AUX_PA_SHORT_PROT_EN,
+					      WCD9378_AUX_PA_SHORT_PROT_EN);
+		if (!use_rx2) {
+			if (wcd9378_sys_usage_update(component,
+						     WCD9378_SYS_USAGE_RX1_AUX,
+						     true))
+				return -EINVAL;
+			snd_soc_component_update_bits(component,
+						      WCD9378_CDC_HPH_GAIN_CTL,
+						      WCD9378_CDC_HPHR_RX_EN,
+						      WCD9378_CDC_HPHR_RX_EN);
+		} else {
+			if (wcd9378_sys_usage_update(component,
+						     WCD9378_SYS_USAGE_RX2_AUX,
+						     true))
+				return -EINVAL;
+			if (wcd9378->rx2_clk_mode)
+				snd_soc_component_update_bits(component,
+							      WCD9378_CDC_PATH_MODE,
+							      WCD9378_CDC_RX2_CLK_RATE,
+							      WCD9378_CDC_RX2_CLK_RATE);
+		}
+		break;
+	case SND_SOC_DAPM_POST_PMD:
+		snd_soc_component_update_bits(component, WCD9378_AUX_AUXPA,
+					      WCD9378_AUX_PA_SHORT_PROT_EN, 0);
+		if (wcd9378->aux_using_rx1 &&
+		    !test_bit(WCD9378_SYS_USAGE_RX0_RX1_HPH,
+			      &wcd9378->sys_usage_mask))
+			snd_soc_component_update_bits(component,
+						      WCD9378_CDC_HPH_GAIN_CTL,
+						      WCD9378_CDC_HPHR_RX_EN, 0);
+		break;
+	}
+
+	return 0;
+}
+
+static int wcd9378_codec_enable_aux_pa(struct snd_soc_dapm_widget *w,
+				       struct snd_kcontrol *kcontrol,
+				       int event)
+{
+	struct snd_soc_component *component = snd_soc_dapm_to_component(w->dapm);
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
+
+	if (event == SND_SOC_DAPM_POST_PMD) {
+		wcd9378_sys_usage_update(component,
+					 wcd9378->aux_using_rx1 ?
+					 WCD9378_SYS_USAGE_RX1_AUX :
+					 WCD9378_SYS_USAGE_RX2_AUX,
+					 false);
+		wcd9378->aux_using_rx1 = false;
 	}
 
 	return 0;
@@ -721,12 +1223,9 @@ static int wcd9378_get_swr_port(struct snd_kcontrol *kcontrol,
 	struct wcd9378_sdw_priv *wcd;
 	int dai_id = mixer->shift;
 	int ch_idx = mixer->reg;
-	int portidx;
 
 	wcd = wcd9378->sdw_priv[dai_id];
-	portidx = wcd->ch_info[ch_idx].port_num;
-
-	ucontrol->value.integer.value[0] = wcd->port_enable[portidx];
+	ucontrol->value.integer.value[0] = wcd->port_enable[ch_idx];
 
 	return 0;
 }
@@ -748,15 +1247,183 @@ static int wcd9378_set_swr_port(struct snd_kcontrol *kcontrol,
 
 	enable = ucontrol->value.integer.value[0];
 
-	if (enable == wcd->port_enable[portidx]) {
+	if (enable == wcd->port_enable[ch_idx]) {
 		wcd9378_connect_port(wcd, portidx, ch_idx, enable);
 		return 0;
 	}
 
-	wcd->port_enable[portidx] = enable;
+	wcd->port_enable[ch_idx] = enable;
 	wcd9378_connect_port(wcd, portidx, ch_idx, enable);
 
 	return 1;
+}
+
+static int wcd9378_get_compander(struct snd_kcontrol *kcontrol,
+				 struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
+	struct soc_mixer_control *mc = (struct soc_mixer_control *)kcontrol->private_value;
+
+	ucontrol->value.integer.value[0] = mc->shift ?
+		wcd9378->comp2_enable : wcd9378->comp1_enable;
+
+	return 0;
+}
+
+static int wcd9378_set_compander(struct snd_kcontrol *kcontrol,
+				 struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
+	struct wcd9378_sdw_priv *wcd = wcd9378->sdw_priv[AIF1_PB];
+	struct soc_mixer_control *mc = (struct soc_mixer_control *)kcontrol->private_value;
+	bool enable = ucontrol->value.integer.value[0];
+	bool *state = mc->shift ? &wcd9378->comp2_enable : &wcd9378->comp1_enable;
+	int portidx;
+
+	if (enable == *state)
+		return 0;
+
+	*state = enable;
+	portidx = wcd->ch_info[mc->reg].port_num;
+	wcd9378_connect_port(wcd, portidx, mc->reg, enable);
+
+	return 1;
+}
+
+static int wcd9378_rx_hph_mode_get(struct snd_kcontrol *kcontrol,
+				   struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
+
+	ucontrol->value.enumerated.item[0] = wcd9378->hph_mode;
+
+	return 0;
+}
+
+static int wcd9378_rx_hph_mode_put(struct snd_kcontrol *kcontrol,
+				   struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
+	u32 mode = ucontrol->value.enumerated.item[0];
+
+	if (wcd9378->hph_mode == mode)
+		return 0;
+
+	wcd9378->hph_mode = mode;
+
+	return 1;
+}
+
+static int wcd9378_hph_get_gain(struct snd_kcontrol *kcontrol,
+				struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
+	u16 offset = (u16)(0 - wcd9378->hph_gain);
+
+	ucontrol->value.integer.value[0] = offset / 0x180;
+
+	return 0;
+}
+
+static int wcd9378_hph_put_gain(struct snd_kcontrol *kcontrol,
+				struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
+	u16 val = (u16)(0 - ucontrol->value.integer.value[0] * 0x180);
+
+	if (wcd9378->hph_gain == val)
+		return 0;
+
+	wcd9378->hph_gain = val;
+
+	return 1;
+}
+
+static int wcd9378_rx2_mode_get(struct snd_kcontrol *kcontrol,
+				struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
+
+	ucontrol->value.enumerated.item[0] = wcd9378->rx2_clk_mode ? 0 : 1;
+
+	return 0;
+}
+
+static int wcd9378_rx2_mode_put(struct snd_kcontrol *kcontrol,
+				struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
+	u32 mode = ucontrol->value.enumerated.item[0] ?
+		   RX2_NORMAL_MODE : RX2_HP_MODE;
+
+	if (wcd9378->rx2_clk_mode == mode)
+		return 0;
+
+	wcd9378->rx2_clk_mode = mode;
+
+	return 1;
+}
+
+static int wcd9378_ear_pa_gain_get(struct snd_kcontrol *kcontrol,
+				   struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	int gain;
+
+	gain = snd_soc_component_read(component, WCD9378_ANA_EAR_COMPANDER_CTL) &
+	       WCD9378_ANA_EAR_GAIN_MASK;
+	ucontrol->value.enumerated.item[0] = gain >> 2;
+
+	return 0;
+}
+
+static int wcd9378_ear_pa_gain_put(struct snd_kcontrol *kcontrol,
+				   struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	int val = ucontrol->value.integer.value[0];
+
+	if (val < 0 || val > 0x10)
+		return -EINVAL;
+
+	return snd_soc_component_update_bits(component,
+					     WCD9378_ANA_EAR_COMPANDER_CTL,
+					     WCD9378_ANA_EAR_GAIN_MASK,
+					     val << 2);
+}
+
+static int wcd9378_aux_pa_gain_get(struct snd_kcontrol *kcontrol,
+				   struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	int gain;
+
+	gain = snd_soc_component_read(component, WCD9378_AUX_INT_MISC) &
+	       WCD9378_AUX_PA_GAIN_MASK;
+	ucontrol->value.enumerated.item[0] = gain;
+
+	return 0;
+}
+
+static int wcd9378_aux_pa_gain_put(struct snd_kcontrol *kcontrol,
+				   struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	int val = ucontrol->value.integer.value[0];
+
+	if (val < 0 || val > 0x08)
+		return -EINVAL;
+
+	return snd_soc_component_update_bits(component, WCD9378_AUX_INT_MISC,
+					     WCD9378_AUX_PA_GAIN_MASK, val);
 }
 
 static int wcd9378_tx_mode_get(struct snd_kcontrol *kcontrol,
@@ -803,7 +1470,57 @@ static const struct soc_enum tx2_mode_enum =
 	SOC_ENUM_SINGLE(SND_SOC_NOPM, 2, ARRAY_SIZE(tx_mode_mux_text),
 			tx_mode_mux_text);
 
+static const char * const rx2_mode_text[] = {
+	"RX2_HP_MODE", "RX2_NORMAL_MODE",
+};
+
+static const struct soc_enum rx2_mode_enum =
+	SOC_ENUM_SINGLE_EXT(ARRAY_SIZE(rx2_mode_text), rx2_mode_text);
+
+static const char * const rx_hph_mode_mux_text[] = {
+	"CLS_H_INVALID", "CLS_H_HIFI", "CLS_H_LP", "CLS_AB", "CLS_H_LOHIFI",
+	"CLS_H_ULP", "CLS_AB_HIFI", "CLS_AB_LP", "CLS_AB_LOHIFI",
+};
+
+static const struct soc_enum rx_hph_mode_mux_enum =
+	SOC_ENUM_SINGLE_EXT(ARRAY_SIZE(rx_hph_mode_mux_text),
+			    rx_hph_mode_mux_text);
+
+static const char * const ear_pa_gain_text[] = {
+	"GAIN_6DB", "GAIN_4P5DB", "GAIN_3DB", "GAIN_1P5DB", "GAIN_0DB",
+	"GAIN_M1P5DB", "GAIN_M3DB", "GAIN_M4P5DB", "GAIN_M6DB",
+	"GAIN_M7P5DB", "GAIN_M9DB", "GAIN_M10P5DB", "GAIN_M12DB",
+	"GAIN_M13P5DB", "GAIN_M15DB", "GAIN_M16P5DB", "GAIN_M18DB",
+};
+
+static const struct soc_enum ear_pa_gain_enum =
+	SOC_ENUM_SINGLE_EXT(ARRAY_SIZE(ear_pa_gain_text), ear_pa_gain_text);
+
+static const char * const aux_pa_gain_text[] = {
+	"GAIN_6DB", "GAIN_4P5DB", "GAIN_3DB", "GAIN_1P5DB", "GAIN_0DB",
+	"GAIN_M1P5DB", "GAIN_M3DB", "GAIN_M4P5DB", "GAIN_M6DB",
+};
+
+static const struct soc_enum aux_pa_gain_enum =
+	SOC_ENUM_SINGLE_EXT(ARRAY_SIZE(aux_pa_gain_text), aux_pa_gain_text);
+
 static const struct snd_kcontrol_new wcd9378_snd_controls[] = {
+	SOC_SINGLE_EXT("HPHL_COMP Switch", WCD9378_COMP_L, 0, 1, 0,
+		       wcd9378_get_compander, wcd9378_set_compander),
+	SOC_SINGLE_EXT("HPHR_COMP Switch", WCD9378_COMP_R, 1, 1, 0,
+		       wcd9378_get_compander, wcd9378_set_compander),
+
+	SOC_ENUM_EXT("RX2 Mode", rx2_mode_enum,
+		     wcd9378_rx2_mode_get, wcd9378_rx2_mode_put),
+	SOC_ENUM_EXT("RX HPH Mode", rx_hph_mode_mux_enum,
+		     wcd9378_rx_hph_mode_get, wcd9378_rx_hph_mode_put),
+	SOC_SINGLE_EXT("HPH Volume", SND_SOC_NOPM, 0, 0x14, 0,
+		       wcd9378_hph_get_gain, wcd9378_hph_put_gain),
+	SOC_ENUM_EXT("EAR_PA Gain", ear_pa_gain_enum,
+		     wcd9378_ear_pa_gain_get, wcd9378_ear_pa_gain_put),
+	SOC_ENUM_EXT("AUX_PA Gain", aux_pa_gain_enum,
+		     wcd9378_aux_pa_gain_get, wcd9378_aux_pa_gain_put),
+
 	SOC_SINGLE_TLV("ADC1 Volume", WCD9378_ANA_TX_CH1, 0, 20, 0,
 		       analog_gain),
 	SOC_SINGLE_TLV("ADC2 Volume", WCD9378_ANA_TX_CH2, 0, 20, 0,
@@ -818,6 +1535,14 @@ static const struct snd_kcontrol_new wcd9378_snd_controls[] = {
 	SOC_ENUM_EXT("TX2 MODE", tx2_mode_enum,
 		     wcd9378_tx_mode_get, wcd9378_tx_mode_put),
 
+	SOC_SINGLE_EXT("HPHL Switch", WCD9378_HPH_L, AIF1_PB, 1, 0,
+		       wcd9378_get_swr_port, wcd9378_set_swr_port),
+	SOC_SINGLE_EXT("HPHR Switch", WCD9378_HPH_R, AIF1_PB, 1, 0,
+		       wcd9378_get_swr_port, wcd9378_set_swr_port),
+	SOC_SINGLE_EXT("LO Switch", WCD9378_LO, AIF1_PB, 1, 0,
+		       wcd9378_get_swr_port, wcd9378_set_swr_port),
+	SOC_SINGLE_EXT("CLSH PA Switch", WCD9378_CLSH, AIF1_PB, 1, 0,
+		       wcd9378_get_swr_port, wcd9378_set_swr_port),
 	SOC_SINGLE_EXT("ADC1 Switch", WCD9378_ADC1, AIF1_CAP, 1, 0,
 		       wcd9378_get_swr_port, wcd9378_set_swr_port),
 	SOC_SINGLE_EXT("ADC2 Switch", WCD9378_ADC2, AIF1_CAP, 1, 0,
@@ -852,6 +1577,43 @@ static const struct snd_kcontrol_new adc1_mux = SOC_DAPM_ENUM("ADC1 MUX", adc1_m
 static const struct snd_kcontrol_new adc2_mux = SOC_DAPM_ENUM("ADC2 MUX", adc2_mux_enum);
 static const struct snd_kcontrol_new adc3_mux = SOC_DAPM_ENUM("ADC3 MUX", adc3_mux_enum);
 
+static const char * const ear_mux_text[] = {
+	"RX0", "RX2",
+};
+
+static const char * const aux_mux_text[] = {
+	"RX1", "RX2",
+};
+
+static const struct soc_enum ear_mux_enum =
+	SOC_ENUM_SINGLE(WCD9378_CDC_AUX_GAIN_CTL, 0,
+			ARRAY_SIZE(ear_mux_text), ear_mux_text);
+static const struct soc_enum aux_mux_enum =
+	SOC_ENUM_SINGLE(WCD9378_CDC_AUX_GAIN_CTL, 0,
+			ARRAY_SIZE(aux_mux_text), aux_mux_text);
+
+static const struct snd_kcontrol_new ear_mux = SOC_DAPM_ENUM("EAR Mux", ear_mux_enum);
+static const struct snd_kcontrol_new aux_mux = SOC_DAPM_ENUM("AUX Mux", aux_mux_enum);
+
+static const struct snd_kcontrol_new dac1_switch[] = {
+	SOC_DAPM_SINGLE("Switch", SND_SOC_NOPM, 0, 1, 0),
+};
+static const struct snd_kcontrol_new dac2_switch[] = {
+	SOC_DAPM_SINGLE("Switch", SND_SOC_NOPM, 0, 1, 0),
+};
+static const struct snd_kcontrol_new ear_mixer_switch[] = {
+	SOC_DAPM_SINGLE("Switch", SND_SOC_NOPM, 0, 1, 0),
+};
+static const struct snd_kcontrol_new aux_mixer_switch[] = {
+	SOC_DAPM_SINGLE("Switch", SND_SOC_NOPM, 0, 1, 0),
+};
+static const struct snd_kcontrol_new hphl_rdac_switch[] = {
+	SOC_DAPM_SINGLE("Switch", SND_SOC_NOPM, 0, 1, 0),
+};
+static const struct snd_kcontrol_new hphr_rdac_switch[] = {
+	SOC_DAPM_SINGLE("Switch", SND_SOC_NOPM, 0, 1, 0),
+};
+
 static const struct snd_kcontrol_new tx0_seq_switch =
 	SOC_DAPM_SINGLE("Switch", SND_SOC_NOPM, 0, 1, 0);
 static const struct snd_kcontrol_new tx1_seq_switch =
@@ -865,6 +1627,15 @@ static const struct snd_soc_dapm_widget wcd9378_dapm_widgets[] = {
 	SND_SOC_DAPM_INPUT("AMIC2"),
 	SND_SOC_DAPM_INPUT("AMIC3"),
 	SND_SOC_DAPM_INPUT("AMIC4"),
+
+	/* RX SoundWire inputs from LPASS RX macro */
+	SND_SOC_DAPM_INPUT("IN1_HPHL"),
+	SND_SOC_DAPM_INPUT("IN2_HPHR"),
+	SND_SOC_DAPM_INPUT("IN3_AUX"),
+
+	/* Supplies */
+	SND_SOC_DAPM_SUPPLY("VDD_BUCK", SND_SOC_NOPM, 0, 0, NULL, 0),
+	SND_SOC_DAPM_SUPPLY_S("CLS_H_PORT", 1, SND_SOC_NOPM, 0, 0, NULL, 0),
 
 	/* ADC input muxes */
 	SND_SOC_DAPM_MUX("ADC1 MUX", SND_SOC_NOPM, 0, 0, &adc1_mux),
@@ -881,6 +1652,53 @@ static const struct snd_soc_dapm_widget wcd9378_dapm_widgets[] = {
 	SND_SOC_DAPM_MIXER_E("TX2 SEQUENCER", SND_SOC_NOPM, 2, 0,
 			     &tx2_seq_switch, 1, wcd9378_tx_sequencer_enable,
 			     SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
+
+	/* RX widgets */
+	SND_SOC_DAPM_MIXER_E("HPH SEQUENCER", SND_SOC_NOPM, 0, 0,
+			     NULL, 0, wcd9378_hph_sequencer_enable,
+			     SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
+	SND_SOC_DAPM_DAC_E("RDAC1", NULL, SND_SOC_NOPM, 0, 0,
+			   wcd9378_codec_hph_dac_event,
+			   SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
+	SND_SOC_DAPM_DAC_E("RDAC2", NULL, SND_SOC_NOPM, 1, 0,
+			   wcd9378_codec_hph_dac_event,
+			   SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
+	SND_SOC_DAPM_MIXER("HPHL_RDAC", SND_SOC_NOPM, 0, 0,
+			   hphl_rdac_switch, ARRAY_SIZE(hphl_rdac_switch)),
+	SND_SOC_DAPM_MIXER("HPHR_RDAC", SND_SOC_NOPM, 0, 0,
+			   hphr_rdac_switch, ARRAY_SIZE(hphr_rdac_switch)),
+	SND_SOC_DAPM_PGA_E("HPHL PGA", SND_SOC_NOPM, 0, 0, NULL, 0,
+			   wcd9378_codec_enable_hph_pa,
+			   SND_SOC_DAPM_POST_PMD),
+	SND_SOC_DAPM_PGA_E("HPHR PGA", SND_SOC_NOPM, 1, 0, NULL, 0,
+			   wcd9378_codec_enable_hph_pa,
+			   SND_SOC_DAPM_POST_PMD),
+
+	SND_SOC_DAPM_MUX("EAR_MUX", SND_SOC_NOPM, 0, 0, &ear_mux),
+	SND_SOC_DAPM_MUX("AUX_MUX", SND_SOC_NOPM, 0, 0, &aux_mux),
+	SND_SOC_DAPM_MIXER("DAC1", SND_SOC_NOPM, 0, 0,
+			   dac1_switch, ARRAY_SIZE(dac1_switch)),
+	SND_SOC_DAPM_MIXER("DAC2", SND_SOC_NOPM, 0, 0,
+			   dac2_switch, ARRAY_SIZE(dac2_switch)),
+	SND_SOC_DAPM_DAC_E("EAR_RDAC", NULL, SND_SOC_NOPM, 0, 0,
+			   wcd9378_codec_ear_dac_event,
+			   SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
+	SND_SOC_DAPM_DAC_E("AUX_RDAC", NULL, SND_SOC_NOPM, 0, 0,
+			   wcd9378_codec_aux_dac_event,
+			   SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
+	SND_SOC_DAPM_MIXER_E("SA SEQUENCER", SND_SOC_NOPM, 0, 0,
+			     NULL, 0, wcd9378_sa_sequencer_enable,
+			     SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
+	SND_SOC_DAPM_MIXER("EAR_MIXER", SND_SOC_NOPM, 0, 0,
+			   ear_mixer_switch, ARRAY_SIZE(ear_mixer_switch)),
+	SND_SOC_DAPM_MIXER("AUX_MIXER", SND_SOC_NOPM, 0, 0,
+			   aux_mixer_switch, ARRAY_SIZE(aux_mixer_switch)),
+	SND_SOC_DAPM_PGA_E("EAR PGA", SND_SOC_NOPM, 0, 0, NULL, 0,
+			   wcd9378_codec_enable_ear_pa,
+			   SND_SOC_DAPM_POST_PMD),
+	SND_SOC_DAPM_PGA_E("AUX PGA", SND_SOC_NOPM, 0, 0, NULL, 0,
+			   wcd9378_codec_enable_aux_pa,
+			   SND_SOC_DAPM_POST_PMD),
 
 	/* Micbias supplies (widget shift = micbias number) */
 	SND_SOC_DAPM_SUPPLY("MIC BIAS1", SND_SOC_NOPM, MIC_BIAS_1, 0,
@@ -913,6 +1731,12 @@ static const struct snd_soc_dapm_widget wcd9378_dapm_widgets[] = {
 	SND_SOC_DAPM_OUTPUT("ADC1_OUTPUT"),
 	SND_SOC_DAPM_OUTPUT("ADC2_OUTPUT"),
 	SND_SOC_DAPM_OUTPUT("ADC3_OUTPUT"),
+
+	/* Analog RX outputs */
+	SND_SOC_DAPM_OUTPUT("EAR"),
+	SND_SOC_DAPM_OUTPUT("AUX"),
+	SND_SOC_DAPM_OUTPUT("HPHL"),
+	SND_SOC_DAPM_OUTPUT("HPHR"),
 };
 
 static const struct snd_soc_dapm_route wcd9378_audio_map[] = {
@@ -935,6 +1759,43 @@ static const struct snd_soc_dapm_route wcd9378_audio_map[] = {
 	{ "ADC3 MUX", "CH3_AMIC1", "AMIC1" },
 	{ "ADC3 MUX", "CH3_AMIC3", "AMIC3" },
 	{ "ADC3 MUX", "CH3_AMIC4", "AMIC4" },
+
+	{ "IN1_HPHL", NULL, "VDD_BUCK" },
+	{ "IN1_HPHL", NULL, "CLS_H_PORT" },
+	{ "HPH SEQUENCER", NULL, "IN1_HPHL" },
+	{ "RDAC1", NULL, "HPH SEQUENCER" },
+	{ "HPHL_RDAC", "Switch", "RDAC1" },
+	{ "HPHL PGA", NULL, "HPHL_RDAC" },
+	{ "HPHL", NULL, "HPHL PGA" },
+
+	{ "IN2_HPHR", NULL, "VDD_BUCK" },
+	{ "IN2_HPHR", NULL, "CLS_H_PORT" },
+	{ "HPH SEQUENCER", NULL, "IN2_HPHR" },
+	{ "RDAC2", NULL, "HPH SEQUENCER" },
+	{ "HPHR_RDAC", "Switch", "RDAC2" },
+	{ "HPHR PGA", NULL, "HPHR_RDAC" },
+	{ "HPHR", NULL, "HPHR PGA" },
+
+	{ "IN3_AUX", NULL, "VDD_BUCK" },
+	{ "IN3_AUX", NULL, "CLS_H_PORT" },
+
+	{ "EAR_MUX", "RX0", "IN1_HPHL" },
+	{ "EAR_MUX", "RX2", "IN3_AUX" },
+	{ "DAC1", "Switch", "EAR_MUX" },
+	{ "EAR_RDAC", NULL, "DAC1" },
+	{ "SA SEQUENCER", NULL, "EAR_RDAC" },
+	{ "EAR_MIXER", "Switch", "SA SEQUENCER" },
+	{ "EAR PGA", NULL, "EAR_MIXER" },
+	{ "EAR", NULL, "EAR PGA" },
+
+	{ "AUX_MUX", "RX1", "IN2_HPHR" },
+	{ "AUX_MUX", "RX2", "IN3_AUX" },
+	{ "DAC2", "Switch", "AUX_MUX" },
+	{ "AUX_RDAC", NULL, "DAC2" },
+	{ "SA SEQUENCER", NULL, "AUX_RDAC" },
+	{ "AUX_MIXER", "Switch", "SA SEQUENCER" },
+	{ "AUX PGA", NULL, "AUX_MIXER" },
+	{ "AUX", NULL, "AUX PGA" },
 };
 
 /*
@@ -1455,6 +2316,8 @@ static int wcd9378_probe(struct platform_device *pdev)
 	wcd9378->dev = dev;
 	dev_set_drvdata(dev, wcd9378);
 	mutex_init(&wcd9378->micb_lock);
+	mutex_init(&wcd9378->sys_usage_lock);
+	wcd9378->hph_mode = CLS_H_LOHIFI;
 	for (i = 0; i < ARRAY_SIZE(wcd9378->tx_sys_bit); i++)
 		wcd9378->tx_sys_bit[i] = -1;
 	wcd9378->common.dev = dev;
