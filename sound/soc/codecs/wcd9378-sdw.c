@@ -11,6 +11,7 @@
 
 #include <linux/component.h>
 #include <linux/device.h>
+#include <linux/interrupt.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/pm_runtime.h>
@@ -157,8 +158,23 @@ static int wcd9378_bus_config(struct sdw_slave *slave,
 	return 0;
 }
 
+static int wcd9378_interrupt_callback(struct sdw_slave *slave,
+				      struct sdw_slave_intr_status *status)
+{
+	struct wcd9378_sdw_priv *wcd = dev_get_drvdata(&slave->dev);
+
+	if (!wcd || !wcd->slave_irq || !wcd->regmap)
+		return IRQ_NONE;
+
+	return wcd_interrupt_callback(slave, wcd->slave_irq,
+				      WCD9378_DIGITAL_INTR_STATUS_0,
+				      WCD9378_DIGITAL_INTR_STATUS_1,
+				      WCD9378_DIGITAL_INTR_STATUS_2);
+}
+
 static const struct sdw_slave_ops wcd9378_slave_ops = {
 	.update_status = wcd_update_status,
+	.interrupt_callback = wcd9378_interrupt_callback,
 	.bus_config = wcd9378_bus_config,
 };
 
@@ -170,21 +186,54 @@ static const struct reg_default wcd9378_defaults[] = {
 	{ WCD9378_ANA_TX_CH2,			0x00 },
 	{ WCD9378_ANA_TX_CH3,			0x20 },
 	{ WCD9378_ANA_TX_CH3_HPF,		0x00 },
+	{ WCD9378_ANA_MBHC_MECH,		0x39 },
+	{ WCD9378_ANA_MBHC_ELECT,		0x08 },
+	{ WCD9378_ANA_MBHC_ZDET,		0x00 },
+	{ WCD9378_ANA_MBHC_BTN0,		0x00 },
+	{ WCD9378_ANA_MBHC_BTN1,		0x10 },
+	{ WCD9378_ANA_MBHC_BTN2,		0x20 },
+	{ WCD9378_ANA_MBHC_BTN3,		0x30 },
+	{ WCD9378_ANA_MBHC_BTN4,		0x40 },
+	{ WCD9378_ANA_MBHC_BTN5,		0x50 },
+	{ WCD9378_ANA_MBHC_BTN6,		0x60 },
+	{ WCD9378_ANA_MBHC_BTN7,		0x70 },
+	{ WCD9378_ANA_MICB2,			0x10 },
 	{ WCD9378_ANA_MICB2_RAMP,		0x00 },
 	{ WCD9378_BIAS_VBG_FINE_ADJ,		0x55 },
+	{ WCD9378_MBHC_CTL_CLK,			0x00 },
+	{ WCD9378_MBHC_CTL_ANA,			0x00 },
 	{ WCD9378_MBHC_CTL_SPARE_1,		0x02 },
+	{ WCD9378_MBHC_CTL_SPARE_2,		0x00 },
+	{ WCD9378_MBHC_CTL_BCS,			0x00 },
+	{ WCD9378_MBHC_TEST_CTL,		0x00 },
 	{ WCD9378_MICB1_TEST_CTL_2,		0x00 },
 	{ WCD9378_MICB2_TEST_CTL_2,		0x00 },
 	{ WCD9378_MICB3_TEST_CTL_2,		0x80 },
 	{ WCD9378_TX_COM_TXFE_DIV_CTL,		0x22 },
+	{ WCD9378_HPH_CNP_WG_TIME,		0x14 },
 	{ WCD9378_HPH_OCP_CTL,			0x28 },
+	{ WCD9378_HPH_PA_CTL2,			0x50 },
+	{ WCD9378_HPH_L_TEST,			0xe0 },
+	{ WCD9378_HPH_R_TEST,			0xe0 },
+	{ WCD9378_HPH_R_ATEST,			0x54 },
 	{ WCD9378_HPH_RDAC_CLK_CTL1,		0x99 },
+	{ WCD9378_HPH_SURGE_HPHLR_SURGE_EN,	0x19 },
 	{ WCD9378_SLEEP_CTL,			0x16 },
+	{ WCD9378_MBHC_NEW_ELECT_REM_CLAMP_CTL,	0x00 },
+	{ WCD9378_MBHC_NEW_CTL_1,		0x02 },
+	{ WCD9378_MBHC_NEW_CTL_2,		0x05 },
+	{ WCD9378_MBHC_NEW_PLUG_DETECT_CTL,	0xe9 },
+	{ WCD9378_MBHC_NEW_ZDET_ANA_CTL,	0x0f },
+	{ WCD9378_MBHC_NEW_ZDET_RAMP_CTL,	0x00 },
 	{ WCD9378_AUX_AUXPA,			0x00 },
 	{ WCD9378_TX_NEW_CH12_MUX,		0x11 },
 	{ WCD9378_TX_NEW_CH34_MUX,		0x23 },
 	{ WCD9378_CP_CP_DTOP_CTRL_9,		0x63 },
 	{ WCD9378_CP_CP_DTOP_CTRL_14,		0x00 },
+	{ WCD9378_MBHC_NEW_INT_MOISTURE_DET_DC_CTRL,		0x57 },
+	{ WCD9378_MBHC_NEW_INT_MOISTURE_DET_POLLING_CTRL,	0x01 },
+	{ WCD9378_MBHC_NEW_INT_MECH_DET_CURRENT,		0x00 },
+	{ WCD9378_MBHC_NEW_INT_SPARE_2,				0x00 },
 	{ WCD9378_AUX_INT_MISC,			0x00 },
 	{ WCD9378_TOP_CLK_CFG,			0x00 },
 	{ WCD9378_CDC_PATH_MODE,		0x00 },
@@ -195,6 +244,22 @@ static const struct reg_default wcd9378_defaults[] = {
 	{ WCD9378_CDC_AMIC_CTL,			0x07 },
 	{ WCD9378_PDM_WD_CTL0,			0x0f },
 	{ WCD9378_PDM_WD_CTL1,			0x0f },
+	{ WCD9378_DIGITAL_INTR_MODE,		0x00 },
+	{ WCD9378_DIGITAL_INTR_MASK_0,		0xff },
+	{ WCD9378_DIGITAL_INTR_MASK_1,		0xff },
+	{ WCD9378_DIGITAL_INTR_MASK_2,		0x0f },
+	{ WCD9378_DIGITAL_INTR_CLEAR_0,		0x00 },
+	{ WCD9378_DIGITAL_INTR_CLEAR_1,		0x00 },
+	{ WCD9378_DIGITAL_INTR_CLEAR_2,		0x00 },
+	{ WCD9378_DIGITAL_INTR_LEVEL_0,		0x00 },
+	{ WCD9378_DIGITAL_INTR_LEVEL_1,		0x00 },
+	{ WCD9378_DIGITAL_INTR_LEVEL_2,		0x00 },
+	{ WCD9378_DIGITAL_INTR_SET_0,		0x00 },
+	{ WCD9378_DIGITAL_INTR_SET_1,		0x00 },
+	{ WCD9378_DIGITAL_INTR_SET_2,		0x00 },
+	{ WCD9378_DIGITAL_INTR_TEST_0,		0x00 },
+	{ WCD9378_DIGITAL_INTR_TEST_1,		0x00 },
+	{ WCD9378_DIGITAL_INTR_TEST_2,		0x00 },
 	{ WCD9378_PLATFORM_CTL,			0x01 },
 	{ WCD9378_SYS_USAGE_CTRL,		0x00 },
 	{ WCD9378_HPH_UP_T0,			0x02 },
@@ -246,22 +311,52 @@ static bool wcd9378_rdwr_register(struct device *dev, unsigned int reg)
 {
 	switch (reg) {
 	case WCD9378_ANA_BIAS:
+	case WCD9378_ANA_HPH:
 	case WCD9378_ANA_EAR:
 	case WCD9378_ANA_EAR_COMPANDER_CTL:
 	case WCD9378_ANA_TX_CH1:
 	case WCD9378_ANA_TX_CH2:
 	case WCD9378_ANA_TX_CH3:
 	case WCD9378_ANA_TX_CH3_HPF:
+	case WCD9378_ANA_MBHC_MECH:
+	case WCD9378_ANA_MBHC_ELECT:
+	case WCD9378_ANA_MBHC_ZDET:
+	case WCD9378_ANA_MBHC_BTN0:
+	case WCD9378_ANA_MBHC_BTN1:
+	case WCD9378_ANA_MBHC_BTN2:
+	case WCD9378_ANA_MBHC_BTN3:
+	case WCD9378_ANA_MBHC_BTN4:
+	case WCD9378_ANA_MBHC_BTN5:
+	case WCD9378_ANA_MBHC_BTN6:
+	case WCD9378_ANA_MBHC_BTN7:
+	case WCD9378_ANA_MICB2:
 	case WCD9378_ANA_MICB2_RAMP:
 	case WCD9378_BIAS_VBG_FINE_ADJ:
+	case WCD9378_MBHC_CTL_CLK:
+	case WCD9378_MBHC_CTL_ANA:
 	case WCD9378_MBHC_CTL_SPARE_1:
+	case WCD9378_MBHC_CTL_SPARE_2:
+	case WCD9378_MBHC_CTL_BCS:
+	case WCD9378_MBHC_TEST_CTL:
 	case WCD9378_MICB1_TEST_CTL_2:
 	case WCD9378_MICB2_TEST_CTL_2:
 	case WCD9378_MICB3_TEST_CTL_2:
 	case WCD9378_TX_COM_TXFE_DIV_CTL:
+	case WCD9378_HPH_CNP_WG_TIME:
 	case WCD9378_HPH_OCP_CTL:
+	case WCD9378_HPH_PA_CTL2:
+	case WCD9378_HPH_L_TEST:
+	case WCD9378_HPH_R_TEST:
+	case WCD9378_HPH_R_ATEST:
 	case WCD9378_HPH_RDAC_CLK_CTL1:
+	case WCD9378_HPH_SURGE_HPHLR_SURGE_EN:
 	case WCD9378_SLEEP_CTL:
+	case WCD9378_MBHC_NEW_ELECT_REM_CLAMP_CTL:
+	case WCD9378_MBHC_NEW_CTL_1:
+	case WCD9378_MBHC_NEW_CTL_2:
+	case WCD9378_MBHC_NEW_PLUG_DETECT_CTL:
+	case WCD9378_MBHC_NEW_ZDET_ANA_CTL:
+	case WCD9378_MBHC_NEW_ZDET_RAMP_CTL:
 	case WCD9378_AUX_AUXPA:
 	case WCD9378_TX_NEW_CH12_MUX:
 	case WCD9378_TX_NEW_CH34_MUX:
@@ -270,6 +365,10 @@ static bool wcd9378_rdwr_register(struct device *dev, unsigned int reg)
 	case WCD9378_HPH_RDAC_HD2_CTL_R:
 	case WCD9378_CP_CP_DTOP_CTRL_9:
 	case WCD9378_CP_CP_DTOP_CTRL_14:
+	case WCD9378_MBHC_NEW_INT_MOISTURE_DET_DC_CTRL:
+	case WCD9378_MBHC_NEW_INT_MOISTURE_DET_POLLING_CTRL:
+	case WCD9378_MBHC_NEW_INT_MECH_DET_CURRENT:
+	case WCD9378_MBHC_NEW_INT_SPARE_2:
 	case WCD9378_AUX_INT_MISC:
 	case WCD9378_TOP_CLK_CFG:
 	case WCD9378_CDC_PATH_MODE:
@@ -280,6 +379,22 @@ static bool wcd9378_rdwr_register(struct device *dev, unsigned int reg)
 	case WCD9378_CDC_AMIC_CTL:
 	case WCD9378_PDM_WD_CTL0:
 	case WCD9378_PDM_WD_CTL1:
+	case WCD9378_DIGITAL_INTR_MODE:
+	case WCD9378_DIGITAL_INTR_MASK_0:
+	case WCD9378_DIGITAL_INTR_MASK_1:
+	case WCD9378_DIGITAL_INTR_MASK_2:
+	case WCD9378_DIGITAL_INTR_CLEAR_0:
+	case WCD9378_DIGITAL_INTR_CLEAR_1:
+	case WCD9378_DIGITAL_INTR_CLEAR_2:
+	case WCD9378_DIGITAL_INTR_LEVEL_0:
+	case WCD9378_DIGITAL_INTR_LEVEL_1:
+	case WCD9378_DIGITAL_INTR_LEVEL_2:
+	case WCD9378_DIGITAL_INTR_SET_0:
+	case WCD9378_DIGITAL_INTR_SET_1:
+	case WCD9378_DIGITAL_INTR_SET_2:
+	case WCD9378_DIGITAL_INTR_TEST_0:
+	case WCD9378_DIGITAL_INTR_TEST_1:
+	case WCD9378_DIGITAL_INTR_TEST_2:
 	case WCD9378_PLATFORM_CTL:
 	case WCD9378_SYS_USAGE_CTRL:
 	case WCD9378_HPH_UP_T0:
@@ -348,6 +463,16 @@ static bool wcd9378_volatile_register(struct device *dev, unsigned int reg)
 	case WCD9378_DEV_PART_ID_0:
 	case WCD9378_DEV_PART_ID_1:
 	case WCD9378_DEV_VER:
+	case WCD9378_ANA_HPH:
+	case WCD9378_ANA_MBHC_RESULT_1:
+	case WCD9378_ANA_MBHC_RESULT_2:
+	case WCD9378_ANA_MBHC_RESULT_3:
+	case WCD9378_MBHC_MOISTURE_DET_FSM_STATUS:
+	case WCD9378_MBHC_NEW_FSM_STATUS:
+	case WCD9378_MBHC_NEW_ADC_RESULT:
+	case WCD9378_DIGITAL_INTR_STATUS_0:
+	case WCD9378_DIGITAL_INTR_STATUS_1:
+	case WCD9378_DIGITAL_INTR_STATUS_2:
 	case WCD9378_EFUSE_REG_16:
 	case WCD9378_EFUSE_REG_29:
 	case WCD9378_SEQ_TX0_STAT:
@@ -427,6 +552,8 @@ static int wcd9378_sdw_probe(struct sdw_slave *pdev,
 
 	pdev->prop.scp_int1_mask = SDW_SCP_INT1_BUS_CLASH |
 				   SDW_SCP_INT1_PARITY;
+	if (wcd->is_tx)
+		pdev->prop.scp_int1_mask |= SDW_SCP_INT1_IMPL_DEF;
 	pdev->prop.lane_control_support = true;
 	pdev->prop.simple_clk_stop_capable = true;
 	/* The SDCA control space sits above the 16-bit address range */

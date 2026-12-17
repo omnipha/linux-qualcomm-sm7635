@@ -3544,6 +3544,9 @@ def patch_lpass_audio(dts: str) -> str:
 \t\tqcom,micbias1-microvolt = <0x29f630>;
 \t\tqcom,micbias2-microvolt = <0x2932e0>;
 \t\tqcom,micbias3-microvolt = <0x29f630>;
+\t\tqcom,mbhc-buttons-vthreshold-microvolt = <0x124f8 0x249f0 0x39dc8 0x7a120 0x7a120 0x7a120 0x7a120 0x7a120>;
+\t\tqcom,mbhc-headset-vthreshold-microvolt = <0x19f0a0>;
+\t\tqcom,mbhc-headphone-vthreshold-microvolt = <0xc350>;
 \t\tqcom,rx-device = <{ph_wcd_rx}>;
 \t\tqcom,tx-device = <{ph_wcd_tx}>;
 \t\t#sound-dai-cells = <0x01>;

@@ -2500,12 +2500,14 @@ config SND_SOC_WCD9378
 	tristate
 	depends on SOUNDWIRE || !SOUNDWIRE
 	select SND_SOC_WCD_COMMON
+	select SND_SOC_WCD_MBHC
 
 config SND_SOC_WCD9378_SDW
 	tristate "WCD9378 Codec - SDW"
 	select SND_SOC_WCD9378
 	depends on SOUNDWIRE
 	select REGMAP_SOUNDWIRE
+	select REGMAP_IRQ
 	help
 	  The WCD9378 is an audio codec IC connected to the host over
 	  SoundWire, found on Qualcomm SM7635 boards such as the

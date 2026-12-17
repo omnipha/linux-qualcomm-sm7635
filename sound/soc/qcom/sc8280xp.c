@@ -463,6 +463,7 @@ static const struct qcom_snd_soc_common nothing_asteroids_pro_priv_data = {
 	.dapm_widgets = sc8280xp_dapm_widgets,
 	.num_dapm_widgets = ARRAY_SIZE(sc8280xp_dapm_widgets),
 	.mi2s_bclk_enable = true,
+	.wcd_jack = true,
 	.codec_dai_fmt = SND_SOC_DAIFMT_BC_FC |
 			 SND_SOC_DAIFMT_NB_NF |
 			 SND_SOC_DAIFMT_I2S,

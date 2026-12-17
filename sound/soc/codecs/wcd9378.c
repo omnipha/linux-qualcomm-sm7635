@@ -11,13 +11,16 @@
  * power state 0 on the function's PDE, and letting the sequencer ramp
  * the micbias selected through SMx_MB_SEL.
  *
- * TX/capture paths only for now; RX (earpiece/headphone), MBHC and the
- * SmartAMP function are not implemented.
+ * TX/capture, RX (earpiece/headphone) playback, and MBHC jack detection
+ * are supported; the SmartAMP function is not implemented.
  */
 
 #include <linux/component.h>
 #include <linux/device.h>
 #include <linux/gpio/consumer.h>
+#include <linux/interrupt.h>
+#include <linux/irq.h>
+#include <linux/irqdomain.h>
 #include <linux/module.h>
 #include <linux/notifier.h>
 #include <linux/of.h>
@@ -37,25 +40,15 @@
 #include <sound/tlv.h>
 
 #include "wcd-common.h"
+#include "wcd-mbhc-v2.h"
 #include "wcd9378.h"
+
+#define WCD9378_MBHC_HS_V_MAX	1600
 
 enum {
 	AIF1_PB = 0,
 	AIF1_CAP,
 	NUM_CODEC_DAIS,
-};
-
-enum {
-	MIC_BIAS_1 = 1,
-	MIC_BIAS_2,
-	MIC_BIAS_3,
-};
-
-enum {
-	MICB_PULLUP_ENABLE,
-	MICB_PULLUP_DISABLE,
-	MICB_ENABLE,
-	MICB_DISABLE,
 };
 
 enum wcd9378_hph_mode {
@@ -131,11 +124,127 @@ struct wcd9378_priv {
 	bool ear_using_rx0;
 	bool aux_using_rx1;
 	struct gpio_desc *reset_gpio;
+	struct irq_domain *virq;
+	struct regmap_irq_chip irq_chip_cfg;
+	struct regmap_irq_chip_data *irq_chip;
+	struct wcd_mbhc *wcd_mbhc;
+	struct wcd_mbhc_config mbhc_cfg;
+	struct wcd_mbhc_intr intr_ids;
 	struct work_struct ssr_work;
 	struct notifier_block ssr_nb;
 	struct notifier_block bus_nb;
 	void *ssr_notifier;
 	bool ssr_down;
+};
+
+static const struct wcd_mbhc_field wcd9378_mbhc_fields[WCD_MBHC_REG_FUNC_MAX] = {
+	WCD_MBHC_FIELD(WCD_MBHC_L_DET_EN, WCD9378_ANA_MBHC_MECH, 0x80),
+	WCD_MBHC_FIELD(WCD_MBHC_GND_DET_EN, WCD9378_ANA_MBHC_MECH, 0x40),
+	WCD_MBHC_FIELD(WCD_MBHC_MECH_DETECTION_TYPE, WCD9378_ANA_MBHC_MECH, 0x20),
+	WCD_MBHC_FIELD(WCD_MBHC_MIC_CLAMP_CTL, WCD9378_MBHC_NEW_PLUG_DETECT_CTL, 0x30),
+	WCD_MBHC_FIELD(WCD_MBHC_ELECT_DETECTION_TYPE, WCD9378_ANA_MBHC_ELECT, 0x08),
+	WCD_MBHC_FIELD(WCD_MBHC_HS_L_DET_PULL_UP_CTRL,
+		       WCD9378_MBHC_NEW_INT_MECH_DET_CURRENT, 0x1F),
+	WCD_MBHC_FIELD(WCD_MBHC_HS_L_DET_PULL_UP_COMP_CTRL, WCD9378_ANA_MBHC_MECH, 0x04),
+	WCD_MBHC_FIELD(WCD_MBHC_HPHL_PLUG_TYPE, WCD9378_ANA_MBHC_MECH, 0x10),
+	WCD_MBHC_FIELD(WCD_MBHC_GND_PLUG_TYPE, WCD9378_ANA_MBHC_MECH, 0x08),
+	WCD_MBHC_FIELD(WCD_MBHC_SW_HPH_LP_100K_TO_GND, WCD9378_ANA_MBHC_MECH, 0x01),
+	WCD_MBHC_FIELD(WCD_MBHC_ELECT_SCHMT_ISRC, WCD9378_ANA_MBHC_ELECT, 0x06),
+	WCD_MBHC_FIELD(WCD_MBHC_FSM_EN, WCD9378_ANA_MBHC_ELECT, 0x80),
+	WCD_MBHC_FIELD(WCD_MBHC_INSREM_DBNC, WCD9378_MBHC_NEW_PLUG_DETECT_CTL, 0x0F),
+	WCD_MBHC_FIELD(WCD_MBHC_BTN_DBNC, WCD9378_MBHC_NEW_CTL_1, 0x03),
+	WCD_MBHC_FIELD(WCD_MBHC_HS_VREF, WCD9378_MBHC_NEW_CTL_2, 0x03),
+	WCD_MBHC_FIELD(WCD_MBHC_HS_COMP_RESULT, WCD9378_ANA_MBHC_RESULT_3, 0x08),
+	WCD_MBHC_FIELD(WCD_MBHC_IN2P_CLAMP_STATE, WCD9378_ANA_MBHC_RESULT_3, 0x10),
+	WCD_MBHC_FIELD(WCD_MBHC_MIC_SCHMT_RESULT, WCD9378_ANA_MBHC_RESULT_3, 0x20),
+	WCD_MBHC_FIELD(WCD_MBHC_HPHL_SCHMT_RESULT, WCD9378_ANA_MBHC_RESULT_3, 0x80),
+	WCD_MBHC_FIELD(WCD_MBHC_HPHR_SCHMT_RESULT, WCD9378_ANA_MBHC_RESULT_3, 0x40),
+	WCD_MBHC_FIELD(WCD_MBHC_OCP_FSM_EN, WCD9378_HPH_OCP_CTL, 0x10),
+	WCD_MBHC_FIELD(WCD_MBHC_BTN_RESULT, WCD9378_ANA_MBHC_RESULT_3, 0x07),
+	WCD_MBHC_FIELD(WCD_MBHC_BTN_ISRC_CTL, WCD9378_ANA_MBHC_ELECT, 0x70),
+	WCD_MBHC_FIELD(WCD_MBHC_ELECT_RESULT, WCD9378_ANA_MBHC_RESULT_3, 0xFF),
+	WCD_MBHC_FIELD(WCD_MBHC_MICB_CTRL, WCD9378_ANA_MICB2, 0xC0),
+	WCD_MBHC_FIELD(WCD_MBHC_HPH_CNP_WG_TIME, WCD9378_HPH_CNP_WG_TIME, 0xFF),
+	WCD_MBHC_FIELD(WCD_MBHC_HPHR_PA_EN, WCD9378_ANA_HPH, 0x40),
+	WCD_MBHC_FIELD(WCD_MBHC_HPHL_PA_EN, WCD9378_ANA_HPH, 0x80),
+	WCD_MBHC_FIELD(WCD_MBHC_HPH_PA_EN, WCD9378_ANA_HPH, 0xC0),
+	WCD_MBHC_FIELD(WCD_MBHC_SWCH_LEVEL_REMOVE, WCD9378_ANA_MBHC_RESULT_3, 0x10),
+	WCD_MBHC_FIELD(WCD_MBHC_ANC_DET_EN, WCD9378_MBHC_CTL_BCS, 0x02),
+	WCD_MBHC_FIELD(WCD_MBHC_FSM_STATUS, WCD9378_MBHC_NEW_FSM_STATUS, 0x01),
+	WCD_MBHC_FIELD(WCD_MBHC_MUX_CTL, WCD9378_MBHC_NEW_CTL_2, 0x70),
+	WCD_MBHC_FIELD(WCD_MBHC_MOISTURE_STATUS, WCD9378_MBHC_NEW_FSM_STATUS, 0x20),
+	WCD_MBHC_FIELD(WCD_MBHC_HPHR_GND, WCD9378_HPH_PA_CTL2, 0x40),
+	WCD_MBHC_FIELD(WCD_MBHC_HPHL_GND, WCD9378_HPH_PA_CTL2, 0x10),
+	WCD_MBHC_FIELD(WCD_MBHC_HPHL_OCP_DET_EN, WCD9378_HPH_L_TEST, 0x01),
+	WCD_MBHC_FIELD(WCD_MBHC_HPHR_OCP_DET_EN, WCD9378_HPH_R_TEST, 0x01),
+	WCD_MBHC_FIELD(WCD_MBHC_HPHL_OCP_STATUS, WCD9378_DIGITAL_INTR_STATUS_0, 0x80),
+	WCD_MBHC_FIELD(WCD_MBHC_HPHR_OCP_STATUS, WCD9378_DIGITAL_INTR_STATUS_0, 0x20),
+	WCD_MBHC_FIELD(WCD_MBHC_ADC_EN, WCD9378_MBHC_NEW_CTL_1, 0x08),
+	WCD_MBHC_FIELD(WCD_MBHC_ADC_COMPLETE, WCD9378_MBHC_NEW_FSM_STATUS, 0x40),
+	WCD_MBHC_FIELD(WCD_MBHC_ADC_TIMEOUT, WCD9378_MBHC_NEW_FSM_STATUS, 0x80),
+	WCD_MBHC_FIELD(WCD_MBHC_ADC_RESULT, WCD9378_MBHC_NEW_ADC_RESULT, 0xFF),
+	WCD_MBHC_FIELD(WCD_MBHC_MICB2_VOUT, WCD9378_ANA_MICB2, 0x3F),
+	WCD_MBHC_FIELD(WCD_MBHC_ADC_MODE, WCD9378_MBHC_NEW_CTL_1, 0x10),
+	WCD_MBHC_FIELD(WCD_MBHC_DETECTION_DONE, WCD9378_MBHC_NEW_CTL_1, 0x04),
+	WCD_MBHC_FIELD(WCD_MBHC_ELECT_ISRC_EN, WCD9378_ANA_MBHC_ZDET, 0x02),
+};
+
+static const struct regmap_irq wcd9378_irqs[WCD9378_NUM_IRQS] = {
+	REGMAP_IRQ_REG(WCD9378_IRQ_MBHC_BUTTON_PRESS_DET, 0, BIT(0)),
+	REGMAP_IRQ_REG(WCD9378_IRQ_MBHC_BUTTON_RELEASE_DET, 0, BIT(1)),
+	REGMAP_IRQ_REG(WCD9378_IRQ_MBHC_ELECT_INS_REM_DET, 0, BIT(2)),
+	REGMAP_IRQ_REG(WCD9378_IRQ_MBHC_ELECT_INS_REM_LEG_DET, 0, BIT(3)),
+	REGMAP_IRQ_REG(WCD9378_IRQ_MBHC_SW_DET, 0, BIT(4)),
+	REGMAP_IRQ_REG(WCD9378_IRQ_HPHR_OCP_INT, 0, BIT(5)),
+	REGMAP_IRQ_REG(WCD9378_IRQ_HPHR_CNP_INT, 0, BIT(6)),
+	REGMAP_IRQ_REG(WCD9378_IRQ_HPHL_OCP_INT, 0, BIT(7)),
+	REGMAP_IRQ_REG(WCD9378_IRQ_HPHL_CNP_INT, 1, BIT(0)),
+	REGMAP_IRQ_REG(WCD9378_IRQ_EAR_CNP_INT, 1, BIT(1)),
+	REGMAP_IRQ_REG(WCD9378_IRQ_EAR_SCD_INT, 1, BIT(2)),
+	REGMAP_IRQ_REG(WCD9378_IRQ_AUX_CNP_INT, 1, BIT(3)),
+	REGMAP_IRQ_REG(WCD9378_IRQ_AUX_SCD_INT, 1, BIT(4)),
+	REGMAP_IRQ_REG(WCD9378_IRQ_HPHL_PDM_WD_INT, 1, BIT(5)),
+	REGMAP_IRQ_REG(WCD9378_IRQ_HPHR_PDM_WD_INT, 1, BIT(6)),
+	REGMAP_IRQ_REG(WCD9378_IRQ_AUX_PDM_WD_INT, 1, BIT(7)),
+	REGMAP_IRQ_REG(WCD9378_IRQ_LDORT_SCD_INT, 2, BIT(0)),
+	REGMAP_IRQ_REG(WCD9378_IRQ_MBHC_MOISTURE_INT, 2, BIT(1)),
+	REGMAP_IRQ_REG(WCD9378_IRQ_HPHL_SURGE_DET_INT, 2, BIT(2)),
+	REGMAP_IRQ_REG(WCD9378_IRQ_HPHR_SURGE_DET_INT, 2, BIT(3)),
+};
+
+static int wcd9378_handle_post_irq(void *data)
+{
+	struct wcd9378_priv *wcd9378 = data;
+
+	if (!wcd9378 || !wcd9378->regmap)
+		return IRQ_HANDLED;
+
+	regmap_write(wcd9378->regmap, WCD9378_DIGITAL_INTR_CLEAR_0, 0);
+	regmap_write(wcd9378->regmap, WCD9378_DIGITAL_INTR_CLEAR_1, 0);
+	regmap_write(wcd9378->regmap, WCD9378_DIGITAL_INTR_CLEAR_2, 0);
+
+	return IRQ_HANDLED;
+}
+
+static const u32 wcd9378_config_regs[] = {
+	WCD9378_DIGITAL_INTR_LEVEL_0,
+};
+
+static const struct regmap_irq_chip wcd9378_regmap_irq_chip = {
+	.name = "wcd9378",
+	.irqs = wcd9378_irqs,
+	.num_irqs = ARRAY_SIZE(wcd9378_irqs),
+	.num_regs = 3,
+	.status_base = WCD9378_DIGITAL_INTR_STATUS_0,
+	.mask_base = WCD9378_DIGITAL_INTR_MASK_0,
+	.ack_base = WCD9378_DIGITAL_INTR_CLEAR_0,
+	.use_ack = 1,
+	.clear_ack = 1,
+	.config_base = wcd9378_config_regs,
+	.num_config_bases = ARRAY_SIZE(wcd9378_config_regs),
+	.num_config_regs = 1,
+	.runtime_pm = true,
+	.handle_post_irq = wcd9378_handle_post_irq,
 };
 
 static const char * const wcd9378_supplies[] = {
@@ -854,10 +963,24 @@ static int wcd9378_codec_enable_hph_pa(struct snd_soc_dapm_widget *w,
 				       int event)
 {
 	struct snd_soc_component *component = snd_soc_dapm_to_component(w->dapm);
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
 
-	if (event == SND_SOC_DAPM_POST_PMD)
+	switch (event) {
+	case SND_SOC_DAPM_PRE_PMU:
+		if (wcd9378->wcd_mbhc)
+			wcd_mbhc_event_notify(wcd9378->wcd_mbhc,
+					      w->shift ? WCD_EVENT_PRE_HPHR_PA_ON :
+							 WCD_EVENT_PRE_HPHL_PA_ON);
+		break;
+	case SND_SOC_DAPM_POST_PMD:
 		wcd9378_sys_usage_update(component,
 					 WCD9378_SYS_USAGE_RX0_RX1_HPH, false);
+		if (wcd9378->wcd_mbhc)
+			wcd_mbhc_event_notify(wcd9378->wcd_mbhc,
+					      w->shift ? WCD_EVENT_POST_HPHR_PA_OFF :
+							 WCD_EVENT_POST_HPHL_PA_OFF);
+		break;
+	}
 
 	return 0;
 }
@@ -1042,6 +1165,8 @@ static int wcd9378_micbias_control(struct snd_soc_component *component,
 	u32 usage_reg;
 	u8 usage_val;
 	u8 pullup_bit;
+	bool notify_on = false;
+	bool notify_off = false;
 
 	if (micb_num < MIC_BIAS_1 || micb_num > MIC_BIAS_3)
 		return -EINVAL;
@@ -1064,6 +1189,7 @@ static int wcd9378_micbias_control(struct snd_soc_component *component,
 				snd_soc_component_update_bits(component,
 							      WCD9378_ANA_MICB2_RAMP,
 							      WCD9378_ANA_MICB2_RAMP_EN, 0x00);
+				notify_on = true;
 			}
 			snd_soc_component_update_bits(component, usage_reg,
 						      0xff, usage_val);
@@ -1102,6 +1228,7 @@ static int wcd9378_micbias_control(struct snd_soc_component *component,
 							      WCD9378_ANA_MICB2_RAMP,
 							      WCD9378_ANA_MICB2_RAMP_EN,
 							      WCD9378_ANA_MICB2_RAMP_EN);
+				notify_off = true;
 			}
 		}
 		break;
@@ -1139,6 +1266,15 @@ static int wcd9378_micbias_control(struct snd_soc_component *component,
 
 	mutex_unlock(&wcd9378->micb_lock);
 
+	if (wcd9378->wcd_mbhc) {
+		if (notify_on)
+			wcd_mbhc_event_notify(wcd9378->wcd_mbhc,
+					      WCD_EVENT_POST_MICBIAS_2_ON);
+		else if (notify_off)
+			wcd_mbhc_event_notify(wcd9378->wcd_mbhc,
+					      WCD_EVENT_POST_MICBIAS_2_OFF);
+	}
+
 	return 0;
 }
 
@@ -1147,6 +1283,7 @@ static int wcd9378_codec_enable_micbias(struct snd_soc_dapm_widget *w,
 					int event)
 {
 	struct snd_soc_component *component = snd_soc_dapm_to_component(w->dapm);
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
 	int micb_num = w->shift;
 
 	switch (event) {
@@ -1155,9 +1292,15 @@ static int wcd9378_codec_enable_micbias(struct snd_soc_dapm_widget *w,
 		break;
 	case SND_SOC_DAPM_POST_PMU:
 		usleep_range(1000, 1100);
+		if (micb_num == MIC_BIAS_2 && wcd9378->wcd_mbhc)
+			wcd_mbhc_event_notify(wcd9378->wcd_mbhc,
+					      WCD_EVENT_POST_DAPM_MICBIAS_2_ON);
 		break;
 	case SND_SOC_DAPM_POST_PMD:
 		wcd9378_micbias_control(component, micb_num, MICB_DISABLE);
+		if (micb_num == MIC_BIAS_2 && wcd9378->wcd_mbhc)
+			wcd_mbhc_event_notify(wcd9378->wcd_mbhc,
+					      WCD_EVENT_POST_DAPM_MICBIAS_2_OFF);
 		break;
 	}
 
@@ -1669,10 +1812,10 @@ static const struct snd_soc_dapm_widget wcd9378_dapm_widgets[] = {
 			   hphr_rdac_switch, ARRAY_SIZE(hphr_rdac_switch)),
 	SND_SOC_DAPM_PGA_E("HPHL PGA", SND_SOC_NOPM, 0, 0, NULL, 0,
 			   wcd9378_codec_enable_hph_pa,
-			   SND_SOC_DAPM_POST_PMD),
+			   SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
 	SND_SOC_DAPM_PGA_E("HPHR PGA", SND_SOC_NOPM, 1, 0, NULL, 0,
 			   wcd9378_codec_enable_hph_pa,
-			   SND_SOC_DAPM_POST_PMD),
+			   SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
 
 	SND_SOC_DAPM_MUX("EAR_MUX", SND_SOC_NOPM, 0, 0, &ear_mux),
 	SND_SOC_DAPM_MUX("AUX_MUX", SND_SOC_NOPM, 0, 0, &aux_mux),
@@ -1852,13 +1995,268 @@ static void wcd9378_set_micb_usage_vals(struct snd_soc_component *component)
 	}
 }
 
+static void wcd9378_mbhc_clk_setup(struct snd_soc_component *component,
+				   bool enable)
+{
+	snd_soc_component_write_field(component, WCD9378_MBHC_NEW_CTL_1,
+				      WCD9378_MBHC_CTL_RCO_EN_MASK, enable);
+}
+
+static void wcd9378_mbhc_bias_control(struct snd_soc_component *component,
+				      bool enable)
+{
+	snd_soc_component_write_field(component, WCD9378_ANA_MBHC_ELECT,
+				      WCD9378_ANA_MBHC_BIAS_EN, enable);
+}
+
+static void wcd9378_mbhc_program_btn_thr(struct snd_soc_component *component,
+					 int *btn_low, int *btn_high,
+					 int num_btn, bool is_micbias)
+{
+	int i, vth;
+
+	if (num_btn > WCD_MBHC_DEF_BUTTONS) {
+		dev_err(component->dev, "invalid number of buttons: %d\n",
+			num_btn);
+		return;
+	}
+
+	for (i = 0; i < num_btn; i++) {
+		vth = ((btn_high[i] * 2) / 25) & 0x3F;
+		snd_soc_component_write_field(component,
+					      WCD9378_ANA_MBHC_BTN0 + i,
+					      WCD9378_MBHC_BTN_VTH_MASK, vth);
+	}
+}
+
+static bool wcd9378_mbhc_micb_en_status(struct snd_soc_component *component,
+					int micb_num)
+{
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
+
+	if (micb_num == MIC_BIAS_2)
+		return wcd9378->micb_ref[MIC_BIAS_2 - 1] > 0;
+
+	return false;
+}
+
+static void wcd9378_mbhc_get_micbias_val(struct snd_soc_component *component,
+					 int *mb)
+{
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
+
+	*mb = wcd9378->common.micb_mv[MIC_BIAS_2 - 1];
+}
+
+static void wcd9378_mbhc_hph_l_pull_up_control(struct snd_soc_component *component,
+					       int pull_up_cur)
+{
+	if (pull_up_cur > HS_PULLUP_I_OFF || pull_up_cur < HS_PULLUP_I_3P0_UA)
+		pull_up_cur = HS_PULLUP_I_2P0_UA;
+
+	snd_soc_component_write_field(component,
+				      WCD9378_MBHC_NEW_INT_MECH_DET_CURRENT,
+				      WCD9378_HSDET_PULLUP_C_MASK, pull_up_cur);
+}
+
+static int wcd9378_mbhc_request_micbias(struct snd_soc_component *component,
+					int micb_num, int req)
+{
+	return wcd9378_micbias_control(component, micb_num, req);
+}
+
+static void wcd9378_mbhc_micb_ramp_control(struct snd_soc_component *component,
+					   bool enable)
+{
+	if (enable) {
+		snd_soc_component_update_bits(component, WCD9378_ANA_MICB2_RAMP,
+					      WCD9378_ANA_MICB2_RAMP_SHIFT_CTL_MASK,
+					      0x0c);
+		snd_soc_component_update_bits(component, WCD9378_ANA_MICB2_RAMP,
+					      WCD9378_ANA_MICB2_RAMP_EN,
+					      WCD9378_ANA_MICB2_RAMP_EN);
+	} else {
+		snd_soc_component_update_bits(component, WCD9378_ANA_MICB2_RAMP,
+					      WCD9378_ANA_MICB2_RAMP_EN, 0);
+		snd_soc_component_update_bits(component, WCD9378_ANA_MICB2_RAMP,
+					      WCD9378_ANA_MICB2_RAMP_SHIFT_CTL_MASK,
+					      0);
+	}
+}
+
+static int wcd9378_mbhc_micb_ctrl_threshold_mic(struct snd_soc_component *component,
+						int micb_num, bool req_en)
+{
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
+	u8 usage_val;
+
+	if (micb_num != MIC_BIAS_2)
+		return -EINVAL;
+
+	if (wcd9378->common.micb_mv[MIC_BIAS_2 - 1] >= WCD_MBHC_THR_HS_MICB_MV)
+		return 0;
+
+	usage_val = req_en ? WCD9378_MICB_USAGE_2P7V :
+			     wcd9378->micb_usage_val[MIC_BIAS_2 - 1];
+
+	mutex_lock(&wcd9378->micb_lock);
+	if (wcd9378->micb_ref[MIC_BIAS_2 - 1] > 0) {
+		snd_soc_component_update_bits(component,
+					      WCD9378_SMP_MIC_IT11_MICB(1),
+					      0xff, usage_val);
+		snd_soc_component_update_bits(component,
+					      WCD9378_SMP_JACK_IT31_MICB,
+					      0xff, usage_val);
+		usleep_range(2000, 2100);
+	}
+	mutex_unlock(&wcd9378->micb_lock);
+
+	return 0;
+}
+
+static void wcd9378_mbhc_gnd_det_ctrl(struct snd_soc_component *component,
+				      bool enable)
+{
+	if (enable) {
+		snd_soc_component_write_field(component, WCD9378_ANA_MBHC_MECH,
+					      WCD9378_MBHC_HSG_PULLUP_COMP_EN, 1);
+		snd_soc_component_write_field(component, WCD9378_ANA_MBHC_MECH,
+					      WCD9378_MBHC_GND_DET_EN_MASK, 1);
+	} else {
+		snd_soc_component_write_field(component, WCD9378_ANA_MBHC_MECH,
+					      WCD9378_MBHC_GND_DET_EN_MASK, 0);
+		snd_soc_component_write_field(component, WCD9378_ANA_MBHC_MECH,
+					      WCD9378_MBHC_HSG_PULLUP_COMP_EN, 0);
+	}
+}
+
+static void wcd9378_mbhc_hph_pull_down_ctrl(struct snd_soc_component *component,
+					    bool enable)
+{
+	snd_soc_component_write_field(component, WCD9378_HPH_PA_CTL2,
+				      WCD9378_HPHPA_GND_R_MASK, enable);
+	snd_soc_component_write_field(component, WCD9378_HPH_PA_CTL2,
+				      WCD9378_HPHPA_GND_L_MASK, enable);
+}
+
+static void wcd9378_mbhc_moisture_config(struct snd_soc_component *component)
+{
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
+
+	if (wcd9378->mbhc_cfg.moist_rref == R_OFF || !wcd9378->mbhc_cfg.hphl_swh) {
+		snd_soc_component_write_field(component, WCD9378_MBHC_NEW_CTL_2,
+					      WCD9378_M_RTH_CTL_MASK, R_OFF);
+		return;
+	}
+
+	snd_soc_component_write_field(component, WCD9378_MBHC_NEW_CTL_2,
+				      WCD9378_M_RTH_CTL_MASK,
+				      wcd9378->mbhc_cfg.moist_rref);
+}
+
+static void wcd9378_mbhc_moisture_detect_en(struct snd_soc_component *component,
+					    bool enable)
+{
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
+
+	if (enable && wcd9378->mbhc_cfg.moist_rref != R_OFF)
+		snd_soc_component_write_field(component, WCD9378_MBHC_NEW_CTL_2,
+					      WCD9378_M_RTH_CTL_MASK,
+					      wcd9378->mbhc_cfg.moist_rref);
+	else
+		snd_soc_component_write_field(component, WCD9378_MBHC_NEW_CTL_2,
+					      WCD9378_M_RTH_CTL_MASK, R_OFF);
+}
+
+static bool wcd9378_mbhc_get_moisture_status(struct snd_soc_component *component)
+{
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
+
+	if (wcd9378->mbhc_cfg.moist_rref == R_OFF || !wcd9378->mbhc_cfg.hphl_swh) {
+		snd_soc_component_write_field(component, WCD9378_MBHC_NEW_CTL_2,
+					      WCD9378_M_RTH_CTL_MASK, R_OFF);
+		return false;
+	}
+
+	if (snd_soc_component_read_field(component, WCD9378_MBHC_NEW_CTL_2,
+					 WCD9378_M_RTH_CTL_MASK))
+		return false;
+
+	wcd9378_mbhc_moisture_detect_en(component, true);
+	return !(snd_soc_component_read(component, WCD9378_MBHC_NEW_FSM_STATUS) & 0x20);
+}
+
+static void wcd9378_mbhc_moisture_polling_ctrl(struct snd_soc_component *component,
+					       bool enable)
+{
+	snd_soc_component_write_field(component,
+				      WCD9378_MBHC_NEW_INT_MOISTURE_DET_POLLING_CTRL,
+				      WCD9378_MOISTURE_EN_POLLING_MASK, enable);
+}
+
+static const struct wcd_mbhc_cb wcd9378_mbhc_cb = {
+	.get_micbias_val = wcd9378_mbhc_get_micbias_val,
+	.clk_setup = wcd9378_mbhc_clk_setup,
+	.micbias_enable_status = wcd9378_mbhc_micb_en_status,
+	.mbhc_bias = wcd9378_mbhc_bias_control,
+	.set_btn_thr = wcd9378_mbhc_program_btn_thr,
+	.mbhc_micbias_control = wcd9378_mbhc_request_micbias,
+	.mbhc_micb_ramp_control = wcd9378_mbhc_micb_ramp_control,
+	.mbhc_micb_ctrl_thr_mic = wcd9378_mbhc_micb_ctrl_threshold_mic,
+	.mbhc_gnd_det_ctrl = wcd9378_mbhc_gnd_det_ctrl,
+	.mbhc_moisture_config = wcd9378_mbhc_moisture_config,
+	.hph_pull_up_control_v2 = wcd9378_mbhc_hph_l_pull_up_control,
+	.mbhc_get_moisture_status = wcd9378_mbhc_get_moisture_status,
+	.mbhc_moisture_polling_ctrl = wcd9378_mbhc_moisture_polling_ctrl,
+	.mbhc_moisture_detect_en = wcd9378_mbhc_moisture_detect_en,
+	.hph_pull_down_ctrl = wcd9378_mbhc_hph_pull_down_ctrl,
+};
+
+static int wcd9378_mbhc_init(struct snd_soc_component *component)
+{
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
+	struct wcd_mbhc_intr *intr_ids = &wcd9378->intr_ids;
+
+	intr_ids->mbhc_sw_intr = regmap_irq_get_virq(wcd9378->irq_chip,
+						     WCD9378_IRQ_MBHC_SW_DET);
+	intr_ids->mbhc_btn_press_intr = regmap_irq_get_virq(wcd9378->irq_chip,
+							    WCD9378_IRQ_MBHC_BUTTON_PRESS_DET);
+	intr_ids->mbhc_btn_release_intr = regmap_irq_get_virq(wcd9378->irq_chip,
+							      WCD9378_IRQ_MBHC_BUTTON_RELEASE_DET);
+	intr_ids->mbhc_hs_ins_intr = regmap_irq_get_virq(wcd9378->irq_chip,
+							 WCD9378_IRQ_MBHC_ELECT_INS_REM_LEG_DET);
+	intr_ids->mbhc_hs_rem_intr = regmap_irq_get_virq(wcd9378->irq_chip,
+							 WCD9378_IRQ_MBHC_ELECT_INS_REM_DET);
+	intr_ids->hph_left_ocp = regmap_irq_get_virq(wcd9378->irq_chip,
+						     WCD9378_IRQ_HPHL_OCP_INT);
+	intr_ids->hph_right_ocp = regmap_irq_get_virq(wcd9378->irq_chip,
+						      WCD9378_IRQ_HPHR_OCP_INT);
+
+	wcd9378->wcd_mbhc = wcd_mbhc_init(component, &wcd9378_mbhc_cb, intr_ids,
+					  wcd9378_mbhc_fields, false);
+	if (IS_ERR(wcd9378->wcd_mbhc)) {
+		int ret = PTR_ERR(wcd9378->wcd_mbhc);
+
+		wcd9378->wcd_mbhc = NULL;
+		return ret;
+	}
+
+	return 0;
+}
+
+static void wcd9378_mbhc_deinit(struct snd_soc_component *component)
+{
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
+
+	if (wcd9378->wcd_mbhc) {
+		wcd_mbhc_deinit(wcd9378->wcd_mbhc);
+		wcd9378->wcd_mbhc = NULL;
+	}
+}
+
 static void wcd9378_init_sdca_intr(struct wcd9378_priv *wcd9378)
 {
-	/*
-	 * SDCA interrupt type configuration, mirroring the downstream init
-	 * sequence. Nothing consumes these interrupts yet (no MBHC support);
-	 * kept so the bring-up sequence validated on hardware is unchanged.
-	 */
+	/* Enable SDCA interrupt routing alongside WCD digital interrupts */
 	sdw_write(wcd9378->tx_sdw_dev, WCD9378_SWRS_SCP_SDCA_INTRTYPE_1, 0xff);
 	sdw_write(wcd9378->tx_sdw_dev, WCD9378_SWRS_SCP_SDCA_INTRTYPE_2, 0x0b);
 	sdw_write(wcd9378->tx_sdw_dev, WCD9378_SWRS_SCP_SDCA_INTRTYPE_3, 0xff);
@@ -1869,7 +2267,7 @@ static int wcd9378_soc_codec_probe(struct snd_soc_component *component)
 	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(component);
 	struct device *dev = component->dev;
 	unsigned int part0 = 0, part1 = 0;
-	int ret;
+	int i, ret;
 
 	ret = sdw_slave_wait_for_init(wcd9378->tx_sdw_dev, 5000);
 	if (ret)
@@ -1890,23 +2288,55 @@ static int wcd9378_soc_codec_probe(struct snd_soc_component *component)
 	wcd9378_io_init(component);
 	wcd9378_set_micb_usage_vals(component);
 
+	/* Set all WCD digital interrupts as edge triggered */
+	for (i = 0; i < wcd9378->irq_chip_cfg.num_regs; i++)
+		regmap_write(wcd9378->regmap, WCD9378_DIGITAL_INTR_LEVEL_0 + i, 0);
+
 	WRITE_ONCE(wcd9378->component, component);
 
 	pm_runtime_mark_last_busy(dev);
 	pm_runtime_put_autosuspend(dev);
 
-	return 0;
+	ret = wcd9378_mbhc_init(component);
+	if (ret)
+		dev_err(dev, "MBHC initialization failed: %d\n", ret);
+
+	return ret;
+}
+
+static void wcd9378_soc_codec_remove(struct snd_soc_component *component)
+{
+	wcd9378_mbhc_deinit(component);
+}
+
+static int wcd9378_codec_set_jack(struct snd_soc_component *comp,
+				  struct snd_soc_jack *jack, void *data)
+{
+	struct wcd9378_priv *wcd9378 = snd_soc_component_get_drvdata(comp);
+	int ret = 0;
+
+	if (!wcd9378->wcd_mbhc)
+		return -ENODEV;
+
+	if (jack)
+		ret = wcd_mbhc_start(wcd9378->wcd_mbhc, &wcd9378->mbhc_cfg, jack);
+	else
+		wcd_mbhc_stop(wcd9378->wcd_mbhc);
+
+	return ret;
 }
 
 static const struct snd_soc_component_driver soc_codec_dev_wcd9378 = {
 	.name = "wcd9378_codec",
 	.probe = wcd9378_soc_codec_probe,
+	.remove = wcd9378_soc_codec_remove,
 	.controls = wcd9378_snd_controls,
 	.num_controls = ARRAY_SIZE(wcd9378_snd_controls),
 	.dapm_widgets = wcd9378_dapm_widgets,
 	.num_dapm_widgets = ARRAY_SIZE(wcd9378_dapm_widgets),
 	.dapm_routes = wcd9378_audio_map,
 	.num_dapm_routes = ARRAY_SIZE(wcd9378_audio_map),
+	.set_jack = wcd9378_codec_set_jack,
 	.endianness = 1,
 };
 
@@ -2039,7 +2469,7 @@ static int wcd9378_reinit_post_reset(struct wcd9378_priv *wcd9378,
 				     struct device *dev)
 {
 	struct sdw_slave *rx_sdw = NULL;
-	int ret, rx_ret = -ENODEV;
+	int i, ret, rx_ret = -ENODEV;
 
 	if (wcd9378->rxdev) {
 		rx_ret = pm_runtime_resume_and_get(wcd9378->rxdev);
@@ -2060,6 +2490,8 @@ static int wcd9378_reinit_post_reset(struct wcd9378_priv *wcd9378,
 
 	wcd9378_init_sdca_intr(wcd9378);
 	wcd9378_io_init(wcd9378->component);
+	for (i = 0; i < wcd9378->irq_chip_cfg.num_regs; i++)
+		regmap_write(wcd9378->regmap, WCD9378_DIGITAL_INTR_LEVEL_0 + i, 0);
 
 	return 0;
 }
@@ -2119,6 +2551,80 @@ static int wcd9378_bus_notify(struct notifier_block *nb, unsigned long action,
 		schedule_work(&wcd9378->ssr_work);
 
 	return NOTIFY_OK;
+}
+
+static const struct irq_chip wcd9378_irq_chip = {
+	.name = "WCD9378",
+};
+
+static int wcd9378_irq_chip_map(struct irq_domain *irqd, unsigned int virq,
+				irq_hw_number_t hw)
+{
+	irq_set_chip_and_handler(virq, &wcd9378_irq_chip, handle_simple_irq);
+	irq_set_nested_thread(virq, 1);
+	irq_set_noprobe(virq);
+
+	return 0;
+}
+
+static const struct irq_domain_ops wcd9378_domain_ops = {
+	.map = wcd9378_irq_chip_map,
+};
+
+static int wcd9378_irq_init(struct wcd9378_priv *wcd9378, struct device *dev)
+{
+	int irq, ret;
+
+	wcd9378->virq = irq_domain_create_linear(NULL, 1, &wcd9378_domain_ops,
+						 NULL);
+	if (!wcd9378->virq) {
+		dev_err(dev, "Failed to add IRQ domain\n");
+		return -EINVAL;
+	}
+
+	irq = irq_create_mapping(wcd9378->virq, 0);
+	if (!irq) {
+		irq_domain_remove(wcd9378->virq);
+		wcd9378->virq = NULL;
+		return -EINVAL;
+	}
+
+	wcd9378->irq_chip_cfg = wcd9378_regmap_irq_chip;
+	wcd9378->irq_chip_cfg.irq_drv_data = wcd9378;
+
+	ret = regmap_add_irq_chip(wcd9378->regmap, irq, IRQF_ONESHOT, 0,
+				  &wcd9378->irq_chip_cfg, &wcd9378->irq_chip);
+	if (ret) {
+		irq_dispose_mapping(irq);
+		irq_domain_remove(wcd9378->virq);
+		wcd9378->virq = NULL;
+		return ret;
+	}
+
+	return 0;
+}
+
+static void wcd9378_irq_deinit(struct wcd9378_priv *wcd9378)
+{
+	int irq;
+
+	if (wcd9378->sdw_priv[AIF1_PB])
+		wcd9378->sdw_priv[AIF1_PB]->slave_irq = NULL;
+	if (wcd9378->sdw_priv[AIF1_CAP])
+		wcd9378->sdw_priv[AIF1_CAP]->slave_irq = NULL;
+
+	if (!wcd9378->virq)
+		return;
+
+	irq = irq_find_mapping(wcd9378->virq, 0);
+	if (wcd9378->irq_chip) {
+		regmap_del_irq_chip(irq, wcd9378->irq_chip);
+		wcd9378->irq_chip = NULL;
+	}
+	if (irq)
+		irq_dispose_mapping(irq);
+	irq_domain_remove(wcd9378->virq);
+	wcd9378->virq = NULL;
 }
 
 static int wcd9378_bind(struct device *dev)
@@ -2203,12 +2709,20 @@ static int wcd9378_bind(struct device *dev)
 		goto err_remove_link3;
 	}
 
+	ret = wcd9378_irq_init(wcd9378, dev);
+	if (ret) {
+		dev_err(dev, "IRQ init failed: %d\n", ret);
+		goto err_put_txdev_pm;
+	}
+
+	wcd9378->sdw_priv[AIF1_PB]->slave_irq = wcd9378->virq;
+	wcd9378->sdw_priv[AIF1_CAP]->slave_irq = wcd9378->virq;
+
 	ret = snd_soc_register_component(dev, &soc_codec_dev_wcd9378,
 					 wcd9378_dais, ARRAY_SIZE(wcd9378_dais));
 	if (ret) {
 		dev_err(dev, "Codec registration failed\n");
-		pm_runtime_put(wcd9378->txdev);
-		goto err_remove_link3;
+		goto err_irq_deinit;
 	}
 
 	INIT_WORK(&wcd9378->ssr_work, wcd9378_ssr_work);
@@ -2232,6 +2746,9 @@ err_unreg_ssr:
 	wcd9378->ssr_notifier = NULL;
 err_unreg_comp:
 	snd_soc_unregister_component(dev);
+err_irq_deinit:
+	wcd9378_irq_deinit(wcd9378);
+err_put_txdev_pm:
 	pm_runtime_put(wcd9378->txdev);
 err_remove_link3:
 	device_link_remove(dev, wcd9378->rxdev);
@@ -2260,6 +2777,7 @@ static void wcd9378_unbind(struct device *dev)
 	cancel_work_sync(&wcd9378->ssr_work);
 
 	snd_soc_unregister_component(dev);
+	wcd9378_irq_deinit(wcd9378);
 	pm_runtime_put(wcd9378->txdev);
 	device_link_remove(dev, wcd9378->txdev);
 	device_link_remove(dev, wcd9378->rxdev);
@@ -2307,6 +2825,7 @@ static int wcd9378_probe(struct platform_device *pdev)
 	struct component_match *match = NULL;
 	struct device *dev = &pdev->dev;
 	struct wcd9378_priv *wcd9378;
+	struct wcd_mbhc_config *cfg;
 	int ret, i;
 
 	wcd9378 = devm_kzalloc(dev, sizeof(*wcd9378), GFP_KERNEL);
@@ -2337,6 +2856,18 @@ static int wcd9378_probe(struct platform_device *pdev)
 	ret = wcd_dt_parse_micbias_info(&wcd9378->common);
 	if (ret)
 		return dev_err_probe(dev, ret, "Failed to get micbias\n");
+
+	cfg = &wcd9378->mbhc_cfg;
+	cfg->mbhc_micbias = MIC_BIAS_2;
+	cfg->anc_micbias = MIC_BIAS_2;
+	cfg->v_hs_max = WCD9378_MBHC_HS_V_MAX;
+	cfg->num_btn = WCD9378_MBHC_MAX_BUTTONS;
+	cfg->micb_mv = wcd9378->common.micb_mv[MIC_BIAS_2 - 1];
+	cfg->linein_th = 5000;
+	cfg->hs_thr = 1700;
+	cfg->hph_thr = 50;
+	cfg->moist_rref = R_OFF;
+	wcd_dt_parse_mbhc_data(dev, cfg);
 
 	ret = wcd9378_add_slave_components(wcd9378, dev, &match);
 	if (ret)
