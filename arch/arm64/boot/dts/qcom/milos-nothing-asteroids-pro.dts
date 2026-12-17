@@ -16,12 +16,11 @@
 	compatible = "nothing,asteroids-pro", "nothing,asteroids", "qcom,milos";
 
 	/*
-	 * Stock live FDT root match IDs (live-fdt.dts lines 6 and 10):
-	 * SoC ID 0x27c = SM7635 / Volcano v1.0, Board ID 0x0b = Volcano QRD Pro.
-	 * Required by Qualcomm ABL to select this DTB from vendor_boot.
+	 * Stock DTB match IDs across all 20 vendor_boot DTBs:
+	 * SoC ID 0x27c = SM7635 / Volcano v1.0, Board ID 0x00.
 	 */
-	qcom,msm-id = <0x280 0x10000 0x281 0x10000 0x27c 0x10000>;
-	qcom,board-id = <0x0b 0x00>;
+	qcom,msm-id = <0x27c 0x10000>;
+	qcom,board-id = <0x00 0x00>;
 
 	chosen {
 		#address-cells = <2>;
@@ -32,9 +31,10 @@
 		/*
 		 * Keep pd_ignore_unused explicit on mb003 (#44, #46): without it,
 		 * PM genpd disables unused power domains before modular remoteproc
-		 * and display drivers bind.
+		 * and display drivers bind. Include initcall_blacklist=qnoc_driver_init
+		 * from E36/Sheet 54 for standalone DTB boot (#7, #46).
 		 */
-		bootargs = "earlycon=tty0 console=tty0 console=ttyGS0 ignore_loglevel loglevel=8 printk.time=1 clk_ignore_unused pd_ignore_unused oops=panic panic=60 sm7635_watchdog=600";
+		bootargs = "earlycon=tty0 console=tty0 console=ttyGS0 ignore_loglevel loglevel=8 printk.time=1 clk_ignore_unused pd_ignore_unused oops=panic panic=60 sm7635_watchdog=600 initcall_blacklist=qnoc_driver_init";
 
 		/*
 		 * Bootloader continuous-splash framebuffer:
@@ -61,12 +61,104 @@
 		};
 
 		/*
-		 * Override inherited mem-type = <2> (cached) to <0> (write-combined)
-		 * while keeping the exact 0x200000 console + 0x200000 pmsg layout so
-		 * Slot A (6.1.84) reads console-ramoops-0 across warm panic resets.
+		 * Match hybrid DTB mem-type = <1> while preserving the 0x200000
+		 * console + 0x200000 pmsg layout (#46).
 		 */
 		ramoops@81f20000 {
-			mem-type = <0>;
+			mem-type = <1>;
+		};
+
+		/* Hybrid DTB dynamic alloc-ranges and VM CMA pools (#46). */
+		adsp_heap_region: adsp-heap-region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0xc00000>;
+			reusable;
+		};
+
+		debug_kinfo_region: debug-kinfo-region {
+			alloc-ranges = <0x0 0x0 0xffffffff 0xffffffff>;
+			size = <0x0 0x1000>;
+			no-map;
+		};
+
+		linux_cma_region: linux,cma {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x2000000>;
+			reusable;
+			linux,cma-default;
+		};
+
+		mem_dump_region: mem-dump-region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x1 0x0 0xfffffffe 0xffffffff>;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x1800000>;
+			reusable;
+		};
+
+		non_secure_display_region: non-secure-display-region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0xa400000>;
+			reusable;
+		};
+
+		qseecom_mem: qseecom-region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x1400000>;
+			reusable;
+		};
+
+		qseecom_ta_mem: qseecom-ta-region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x1000000>;
+			reusable;
+		};
+
+		secure_cdsp_region: secure-cdsp-region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x2800000>;
+			reusable;
+		};
+
+		trust_ui_vm_mem: trust-ui-vm-region@f3800000 {
+			compatible = "shared-dma-pool";
+			reg = <0x0 0xf3800000 0x0 0x4400000>;
+			alignment = <0x0 0x400000>;
+			reusable;
+		};
+
+		oem_vm_mem: oem-vm-region@f7c00000 {
+			compatible = "shared-dma-pool";
+			reg = <0x0 0xf7c00000 0x0 0x4c00000>;
+			alignment = <0x0 0x400000>;
+			reusable;
+		};
+
+		va_md_mem_region: va-md-mem-region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
+			size = <0x0 0x1000000>;
+			reusable;
+		};
+
+		vm_comm_mem_region: vm-comm-mem-region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x0 0x0 0xffffffff>;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x400000>;
+			reusable;
 		};
 	};
 };
@@ -341,15 +433,24 @@
  * qcom_icc_rpmh_configure_qos() skips QoS MMIO writes while keeping all
  * interconnect providers and BCM voters active.
  */
-&aggre1_noc { /delete-property/ reg; };
-&aggre2_noc { /delete-property/ reg; };
+&aggre1_noc {
+	/delete-property/ reg;
+	/delete-property/ clocks;
+};
+&aggre2_noc {
+	/delete-property/ reg;
+	/delete-property/ clocks;
+};
 &cnoc_cfg { /delete-property/ reg; };
 &cnoc_main { /delete-property/ reg; };
 &gem_noc { /delete-property/ reg; };
 &lpass_ag_noc { /delete-property/ reg; };
 &mmss_noc { /delete-property/ reg; };
 &nsp_noc { /delete-property/ reg; };
-&pcie_anoc { /delete-property/ reg; };
+&pcie_anoc {
+	/delete-property/ reg;
+	/delete-property/ clocks;
+};
 &system_noc { /delete-property/ reg; };
 
 /*

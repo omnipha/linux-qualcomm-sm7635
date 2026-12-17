@@ -380,18 +380,6 @@
 		};
 	};
 
-	clk_virt: interconnect-0 {
-		compatible = "qcom,milos-clk-virt";
-		#interconnect-cells = <2>;
-		qcom,bcm-voters = <&apps_bcm_voter>;
-	};
-
-	mc_virt: interconnect-1 {
-		compatible = "qcom,milos-mc-virt";
-		#interconnect-cells = <2>;
-		qcom,bcm-voters = <&apps_bcm_voter>;
-	};
-
 	memory@0 {
 		device_type = "memory";
 		/* We expect the bootloader to fill in the size */
@@ -794,6 +782,18 @@
 		#size-cells = <2>;
 		dma-ranges = <0 0 0 0 0x10 0>;
 		ranges = <0 0 0 0 0x10 0>;
+
+		clk_virt: interconnect-0 {
+			compatible = "qcom,milos-clk-virt";
+			#interconnect-cells = <2>;
+			qcom,bcm-voters = <&apps_bcm_voter>;
+		};
+
+		mc_virt: interconnect-1 {
+			compatible = "qcom,milos-mc-virt";
+			#interconnect-cells = <2>;
+			qcom,bcm-voters = <&apps_bcm_voter>;
+		};
 
 		gcc: clock-controller@100000 {
 			compatible = "qcom,milos-gcc";
