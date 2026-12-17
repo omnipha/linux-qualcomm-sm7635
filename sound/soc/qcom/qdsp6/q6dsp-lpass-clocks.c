@@ -18,6 +18,7 @@
 
 struct q6dsp_clk {
 	struct device *dev;
+	struct q6dsp_cc *cc;
 	int q6dsp_clk_id;
 	int attributes;
 	int rate;
@@ -29,14 +30,17 @@ struct q6dsp_clk {
 
 struct q6dsp_cc {
 	struct device *dev;
+	struct device_node *np;
 	struct q6dsp_clk *clks[Q6DSP_MAX_CLK_ID];
 	const struct q6dsp_clk_desc *desc;
 };
 
+static DEFINE_MUTEX(q6dsp_persistent_lock);
+
 static int clk_q6dsp_prepare(struct clk_hw *hw)
 {
 	struct q6dsp_clk *clk = to_q6dsp_clk(hw);
-	struct q6dsp_cc *cc = dev_get_drvdata(clk->dev);
+	struct q6dsp_cc *cc = clk->cc;
 
 	return cc->desc->lpass_set_clk(clk->dev, clk->q6dsp_clk_id, clk->attributes,
 				     Q6DSP_LPASS_CLK_ROOT_DEFAULT, clk->rate);
@@ -45,7 +49,7 @@ static int clk_q6dsp_prepare(struct clk_hw *hw)
 static void clk_q6dsp_unprepare(struct clk_hw *hw)
 {
 	struct q6dsp_clk *clk = to_q6dsp_clk(hw);
-	struct q6dsp_cc *cc = dev_get_drvdata(clk->dev);
+	struct q6dsp_cc *cc = clk->cc;
 
 	cc->desc->lpass_set_clk(clk->dev, clk->q6dsp_clk_id, clk->attributes,
 			      Q6DSP_LPASS_CLK_ROOT_DEFAULT, 0);
@@ -86,7 +90,7 @@ static const struct clk_ops clk_q6dsp_ops = {
 static int clk_vote_q6dsp_block(struct clk_hw *hw)
 {
 	struct q6dsp_clk *clk = to_q6dsp_clk(hw);
-	struct q6dsp_cc *cc = dev_get_drvdata(clk->dev);
+	struct q6dsp_cc *cc = clk->cc;
 
 	return cc->desc->lpass_vote_clk(clk->dev, clk->q6dsp_clk_id,
 				  clk_hw_get_name(&clk->hw), &clk->handle);
@@ -95,7 +99,7 @@ static int clk_vote_q6dsp_block(struct clk_hw *hw)
 static void clk_unvote_q6dsp_block(struct clk_hw *hw)
 {
 	struct q6dsp_clk *clk = to_q6dsp_clk(hw);
-	struct q6dsp_cc *cc = dev_get_drvdata(clk->dev);
+	struct q6dsp_cc *cc = clk->cc;
 
 	cc->desc->lpass_unvote_clk(clk->dev, clk->q6dsp_clk_id, clk->handle);
 }
@@ -161,6 +165,7 @@ int q6dsp_clock_dev_probe(struct platform_device *pdev)
 			return -ENOMEM;
 
 		clk->dev = dev;
+		clk->cc = cc;
 		clk->q6dsp_clk_id = q6dsp_clks[i].q6dsp_clk_id;
 		clk->rate = q6dsp_clks[i].rate;
 		clk->hw.init = &init;
@@ -184,3 +189,138 @@ int q6dsp_clock_dev_probe(struct platform_device *pdev)
 	return 0;
 }
 EXPORT_SYMBOL_GPL(q6dsp_clock_dev_probe);
+
+static void q6dsp_clock_free_persistent(struct q6dsp_cc *cc, size_t count)
+{
+	size_t i;
+
+	for (i = 0; i < count; i++) {
+		unsigned int id = cc->desc->clks[i].clk_id;
+		struct q6dsp_clk *clk = cc->clks[id];
+
+		if (!clk)
+			continue;
+		clk_hw_unregister(&clk->hw);
+		kfree(clk);
+		cc->clks[id] = NULL;
+	}
+
+	of_node_put(cc->np);
+	kfree(cc);
+}
+
+int q6dsp_clock_dev_probe_persistent(struct platform_device *pdev,
+				     struct q6dsp_cc **cc_cache)
+{
+	struct device *dev = &pdev->dev;
+	const struct q6dsp_clk_desc *desc;
+	const struct q6dsp_clk_init *q6dsp_clks;
+	struct q6dsp_cc *cc;
+	size_t i;
+	int ret;
+
+	desc = of_device_get_match_data(dev);
+	if (!desc)
+		return -EINVAL;
+
+	mutex_lock(&q6dsp_persistent_lock);
+
+	cc = *cc_cache;
+	if (cc) {
+		for (i = 0; i < cc->desc->num_clks; i++) {
+			unsigned int id = cc->desc->clks[i].clk_id;
+			struct q6dsp_clk *clk = cc->clks[id];
+
+			if (!clk || !clk_hw_is_prepared(&clk->hw))
+				continue;
+
+			if (clk->rate)
+				ret = cc->desc->lpass_set_clk(clk->dev,
+							      clk->q6dsp_clk_id,
+							      clk->attributes,
+							      Q6DSP_LPASS_CLK_ROOT_DEFAULT,
+							      clk->rate);
+			else
+				ret = cc->desc->lpass_vote_clk(clk->dev,
+							       clk->q6dsp_clk_id,
+							       clk_hw_get_name(&clk->hw),
+							       &clk->handle);
+			if (ret)
+				dev_warn(dev, "failed to replay clock %s after DSP restart: %d\n",
+					 clk_hw_get_name(&clk->hw), ret);
+		}
+		mutex_unlock(&q6dsp_persistent_lock);
+		return 0;
+	}
+
+	cc = kzalloc(sizeof(*cc), GFP_KERNEL);
+	if (!cc) {
+		mutex_unlock(&q6dsp_persistent_lock);
+		return -ENOMEM;
+	}
+
+	cc->desc = desc;
+	cc->np = of_node_get(dev->of_node);
+	q6dsp_clks = desc->clks;
+
+	for (i = 0; i < desc->num_clks; i++) {
+		unsigned int id = q6dsp_clks[i].clk_id;
+		struct clk_init_data init = {
+			.name = q6dsp_clks[i].name,
+		};
+		struct q6dsp_clk *clk;
+
+		clk = kzalloc(sizeof(*clk), GFP_KERNEL);
+		if (!clk) {
+			ret = -ENOMEM;
+			goto err_free;
+		}
+
+		clk->cc = cc;
+		clk->q6dsp_clk_id = q6dsp_clks[i].q6dsp_clk_id;
+		clk->rate = q6dsp_clks[i].rate;
+		clk->hw.init = &init;
+
+		if (clk->rate)
+			init.ops = &clk_q6dsp_ops;
+		else
+			init.ops = &clk_vote_q6dsp_ops;
+
+		ret = of_clk_hw_register(cc->np, &clk->hw);
+		if (ret) {
+			kfree(clk);
+			goto err_free;
+		}
+
+		cc->clks[id] = clk;
+	}
+
+	ret = of_clk_add_hw_provider(cc->np, q6dsp_of_clk_hw_get, cc);
+	if (ret)
+		goto err_free;
+
+	*cc_cache = cc;
+	mutex_unlock(&q6dsp_persistent_lock);
+	return 0;
+
+err_free:
+	q6dsp_clock_free_persistent(cc, i);
+	mutex_unlock(&q6dsp_persistent_lock);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(q6dsp_clock_dev_probe_persistent);
+
+void q6dsp_clock_unregister_persistent(struct q6dsp_cc **cc_cache)
+{
+	struct q6dsp_cc *cc;
+
+	mutex_lock(&q6dsp_persistent_lock);
+	cc = *cc_cache;
+	if (cc) {
+		*cc_cache = NULL;
+		of_clk_del_provider(cc->np);
+		q6dsp_clock_free_persistent(cc, cc->desc->num_clks);
+	}
+	mutex_unlock(&q6dsp_persistent_lock);
+}
+EXPORT_SYMBOL_GPL(q6dsp_clock_unregister_persistent);

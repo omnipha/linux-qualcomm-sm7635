@@ -116,14 +116,33 @@ static const struct of_device_id q6prm_clock_device_id[] = {
 MODULE_DEVICE_TABLE(of, q6prm_clock_device_id);
 #endif
 
+static struct q6dsp_cc *q6prm_cc;
+
+static int q6prm_clock_probe(struct platform_device *pdev)
+{
+	return q6dsp_clock_dev_probe_persistent(pdev, &q6prm_cc);
+}
+
 static struct platform_driver q6prm_clock_platform_driver = {
 	.driver = {
 		.name = "q6prm-lpass-clock",
 		.of_match_table = of_match_ptr(q6prm_clock_device_id),
 	},
-	.probe = q6dsp_clock_dev_probe,
+	.probe = q6prm_clock_probe,
 };
-module_platform_driver(q6prm_clock_platform_driver);
+
+static int __init q6prm_clock_init(void)
+{
+	return platform_driver_register(&q6prm_clock_platform_driver);
+}
+module_init(q6prm_clock_init);
+
+static void __exit q6prm_clock_exit(void)
+{
+	platform_driver_unregister(&q6prm_clock_platform_driver);
+	q6dsp_clock_unregister_persistent(&q6prm_cc);
+}
+module_exit(q6prm_clock_exit);
 
 MODULE_DESCRIPTION("Q6 Proxy Resource Manager LPASS clock driver");
 MODULE_LICENSE("GPL");

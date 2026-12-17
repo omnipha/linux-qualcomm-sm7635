@@ -4,11 +4,13 @@
 #include <linux/slab.h>
 #include <linux/wait.h>
 #include <linux/kernel.h>
+#include <linux/kref.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/delay.h>
 #include <linux/of_platform.h>
 #include <linux/jiffies.h>
+#include <linux/spinlock.h>
 #include <linux/soc/qcom/apr.h>
 #include <dt-bindings/soc/qcom,gpr.h>
 #include <dt-bindings/sound/qcom,q6dsp-lpass-ports.h>
@@ -22,7 +24,12 @@ struct q6prm {
 	wait_queue_head_t wait;
 	struct gpr_ibasic_rsp_result_t result;
 	struct mutex lock;
+	struct kref ref;
+	bool dead;
 };
+
+static DEFINE_SPINLOCK(q6prm_active_lock);
+static struct q6prm *g_q6prm;
 
 #define PRM_CMD_REQUEST_HW_RSC		0x0100100F
 #define PRM_CMD_RSP_REQUEST_HW_RSC	0x02001002
@@ -55,20 +62,92 @@ struct prm_cmd_release_rsc {
 	struct audio_hw_clk_rel_cfg clock_id;
 } __packed;
 
+static void q6prm_release(struct kref *ref)
+{
+	kfree(container_of(ref, struct q6prm, ref));
+}
+
+static struct q6prm *q6prm_get_active(void)
+{
+	struct q6prm *prm;
+
+	spin_lock(&q6prm_active_lock);
+	prm = g_q6prm;
+	if (prm && !prm->dead)
+		kref_get(&prm->ref);
+	else
+		prm = NULL;
+	spin_unlock(&q6prm_active_lock);
+
+	return prm;
+}
+
+static void q6prm_put_active(struct q6prm *prm)
+{
+	kref_put(&prm->ref, q6prm_release);
+}
+
 static int q6prm_send_cmd_sync(struct q6prm *prm, struct gpr_pkt *pkt, uint32_t rsp_opcode)
 {
-	return audioreach_send_cmd_sync(prm->dev, prm->gdev, &prm->result, &prm->lock,
-					NULL, &prm->wait, pkt, rsp_opcode);
+	const struct gpr_hdr *hdr = &pkt->hdr;
+	int rc;
+
+	mutex_lock(&prm->lock);
+	if (READ_ONCE(prm->dead)) {
+		rc = -EAGAIN;
+		goto err;
+	}
+
+	prm->result.opcode = 0;
+	prm->result.status = 0;
+
+	rc = gpr_send_pkt(prm->gdev, pkt);
+	if (rc < 0)
+		goto err;
+
+	if (rsp_opcode)
+		rc = wait_event_timeout(prm->wait,
+					READ_ONCE(prm->dead) ||
+					(prm->result.opcode == hdr->opcode) ||
+					(prm->result.opcode == rsp_opcode),
+					5 * HZ);
+	else
+		rc = wait_event_timeout(prm->wait,
+					READ_ONCE(prm->dead) ||
+					(prm->result.opcode == hdr->opcode),
+					5 * HZ);
+
+	if (READ_ONCE(prm->dead)) {
+		rc = -EAGAIN;
+	} else if (!rc) {
+		dev_err(prm->dev, "CMD timeout for [%x] opcode\n", hdr->opcode);
+		rc = -ETIMEDOUT;
+	} else if (prm->result.status > 0) {
+		dev_err(prm->dev, "DSP returned error[%x] %x\n", hdr->opcode, prm->result.status);
+		rc = -EINVAL;
+	} else {
+		rc = 0;
+	}
+
+err:
+	mutex_unlock(&prm->lock);
+	return rc;
 }
 
 static int q6prm_set_hw_core_req(struct device *dev, uint32_t hw_block_id, bool enable)
 {
-	struct q6prm *prm = dev_get_drvdata(dev->parent);
+	struct q6prm *prm = q6prm_get_active();
 	struct apm_module_param_data *param_data;
 	struct prm_cmd_request_hw_core *req;
-	gpr_device_t *gdev = prm->gdev;
+	gpr_device_t *gdev;
 	uint32_t opcode, rsp_opcode;
 	bool lpr_req = (hw_block_id == Q6PRM_HW_LPR_VOTE);
+	int ret;
+
+	if (!prm)
+		return -EAGAIN;
+
+	gdev = prm->gdev;
 
 	if (enable) {
 		opcode = PRM_CMD_REQUEST_HW_RSC;
@@ -80,8 +159,10 @@ static int q6prm_set_hw_core_req(struct device *dev, uint32_t hw_block_id, bool 
 
 	struct gpr_pkt *pkt __free(kfree) =
 		audioreach_alloc_cmd_pkt(sizeof(*req), opcode, 0, gdev->svc.id, GPR_PRM_MODULE_IID);
-	if (IS_ERR(pkt))
-		return PTR_ERR(pkt);
+	if (IS_ERR(pkt)) {
+		ret = PTR_ERR(pkt);
+		goto out_put;
+	}
 
 	req = (void *)pkt + GPR_HDR_SIZE + APM_CMD_HDR_SIZE;
 
@@ -97,7 +178,11 @@ static int q6prm_set_hw_core_req(struct device *dev, uint32_t hw_block_id, bool 
 	else
 		req->hw_clk_id = hw_block_id;
 
-	return q6prm_send_cmd_sync(prm, pkt, rsp_opcode);
+	ret = q6prm_send_cmd_sync(prm, pkt, rsp_opcode);
+
+out_put:
+	q6prm_put_active(prm);
+	return ret;
 }
 
 int q6prm_vote_lpass_core_hw(struct device *dev, uint32_t hw_block_id,
@@ -117,16 +202,24 @@ EXPORT_SYMBOL_GPL(q6prm_unvote_lpass_core_hw);
 static int q6prm_request_lpass_clock(struct device *dev, int clk_id, int clk_attr, int clk_root,
 				     unsigned int freq)
 {
-	struct q6prm *prm = dev_get_drvdata(dev->parent);
+	struct q6prm *prm = q6prm_get_active();
 	struct apm_module_param_data *param_data;
 	struct prm_cmd_request_rsc *req;
-	gpr_device_t *gdev = prm->gdev;
+	gpr_device_t *gdev;
+	int ret;
+
+	if (!prm)
+		return -EAGAIN;
+
+	gdev = prm->gdev;
 
 	struct gpr_pkt *pkt __free(kfree) =
 		audioreach_alloc_cmd_pkt(sizeof(*req), PRM_CMD_REQUEST_HW_RSC, 0,
 					 gdev->svc.id, GPR_PRM_MODULE_IID);
-	if (IS_ERR(pkt))
-		return PTR_ERR(pkt);
+	if (IS_ERR(pkt)) {
+		ret = PTR_ERR(pkt);
+		goto out_put;
+	}
 
 	req = (void *)pkt + GPR_HDR_SIZE + APM_CMD_HDR_SIZE;
 
@@ -143,22 +236,34 @@ static int q6prm_request_lpass_clock(struct device *dev, int clk_id, int clk_att
 	req->clock_id.clock_attri = clk_attr;
 	req->clock_id.clock_root = clk_root;
 
-	return q6prm_send_cmd_sync(prm, pkt, PRM_CMD_RSP_REQUEST_HW_RSC);
+	ret = q6prm_send_cmd_sync(prm, pkt, PRM_CMD_RSP_REQUEST_HW_RSC);
+
+out_put:
+	q6prm_put_active(prm);
+	return ret;
 }
 
 static int q6prm_release_lpass_clock(struct device *dev, int clk_id, int clk_attr, int clk_root,
 			  unsigned int freq)
 {
-	struct q6prm *prm = dev_get_drvdata(dev->parent);
+	struct q6prm *prm = q6prm_get_active();
 	struct apm_module_param_data *param_data;
 	struct prm_cmd_release_rsc *rel;
-	gpr_device_t *gdev = prm->gdev;
+	gpr_device_t *gdev;
+	int ret;
+
+	if (!prm)
+		return -EAGAIN;
+
+	gdev = prm->gdev;
 
 	struct gpr_pkt *pkt __free(kfree) =
 		audioreach_alloc_cmd_pkt(sizeof(*rel), PRM_CMD_RELEASE_HW_RSC, 0,
 					 gdev->svc.id, GPR_PRM_MODULE_IID);
-	if (IS_ERR(pkt))
-		return PTR_ERR(pkt);
+	if (IS_ERR(pkt)) {
+		ret = PTR_ERR(pkt);
+		goto out_put;
+	}
 
 	rel = (void *)pkt + GPR_HDR_SIZE + APM_CMD_HDR_SIZE;
 
@@ -172,7 +277,11 @@ static int q6prm_release_lpass_clock(struct device *dev, int clk_id, int clk_att
 	rel->num_clk_id = 1;
 	rel->clock_id.clock_id = clk_id;
 
-	return q6prm_send_cmd_sync(prm, pkt, PRM_CMD_RSP_RELEASE_HW_RSC);
+	ret = q6prm_send_cmd_sync(prm, pkt, PRM_CMD_RSP_RELEASE_HW_RSC);
+
+out_put:
+	q6prm_put_active(prm);
+	return ret;
 }
 
 int q6prm_set_lpass_clock(struct device *dev, int clk_id, int clk_attr, int clk_root,
@@ -211,8 +320,12 @@ static int prm_probe(gpr_device_t *gdev)
 {
 	struct device *dev = &gdev->dev;
 	struct q6prm *cc;
+	int ret;
 
-	cc = devm_kzalloc(dev, sizeof(*cc), GFP_KERNEL);
+	if (!q6apm_is_adsp_ready())
+		return -EPROBE_DEFER;
+
+	cc = kzalloc(sizeof(*cc), GFP_KERNEL);
 	if (!cc)
 		return -ENOMEM;
 
@@ -220,12 +333,39 @@ static int prm_probe(gpr_device_t *gdev)
 	cc->gdev = gdev;
 	mutex_init(&cc->lock);
 	init_waitqueue_head(&cc->wait);
+	kref_init(&cc->ref);
 	dev_set_drvdata(dev, cc);
 
-	if (!q6apm_is_adsp_ready())
-		return -EPROBE_DEFER;
+	spin_lock(&q6prm_active_lock);
+	g_q6prm = cc;
+	spin_unlock(&q6prm_active_lock);
 
-	return devm_of_platform_populate(dev);
+	ret = devm_of_platform_populate(dev);
+	if (ret) {
+		spin_lock(&q6prm_active_lock);
+		if (g_q6prm == cc)
+			g_q6prm = NULL;
+		WRITE_ONCE(cc->dead, true);
+		spin_unlock(&q6prm_active_lock);
+		q6prm_put_active(cc);
+		return ret;
+	}
+
+	return 0;
+}
+
+static void prm_remove(gpr_device_t *gdev)
+{
+	struct q6prm *prm = dev_get_drvdata(&gdev->dev);
+
+	spin_lock(&q6prm_active_lock);
+	if (g_q6prm == prm)
+		g_q6prm = NULL;
+	WRITE_ONCE(prm->dead, true);
+	spin_unlock(&q6prm_active_lock);
+
+	wake_up_all(&prm->wait);
+	q6prm_put_active(prm);
 }
 
 #ifdef CONFIG_OF
@@ -238,6 +378,7 @@ MODULE_DEVICE_TABLE(of, prm_device_id);
 
 static gpr_driver_t prm_driver = {
 	.probe = prm_probe,
+	.remove = prm_remove,
 	.gpr_callback = prm_callback,
 	.driver = {
 		.name = "qcom-prm",

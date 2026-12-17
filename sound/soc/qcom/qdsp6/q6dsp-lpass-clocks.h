@@ -25,6 +25,11 @@ struct q6dsp_clk_desc {
 	int (*lpass_unvote_clk)(struct device *dev, uint32_t hid, uint32_t h);
 };
 
+struct q6dsp_cc;
+
 int q6dsp_clock_dev_probe(struct platform_device *pdev);
+int q6dsp_clock_dev_probe_persistent(struct platform_device *pdev,
+				     struct q6dsp_cc **cc_cache);
+void q6dsp_clock_unregister_persistent(struct q6dsp_cc **cc_cache);
 
 #endif  /* __Q6DSP_AUDIO_CLOCKS_H__ */

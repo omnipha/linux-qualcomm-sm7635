@@ -154,8 +154,10 @@ static int q6apm_get_apm_state(struct q6apm *apm)
 
 bool q6apm_is_adsp_ready(void)
 {
-	if (g_apm)
-		return q6apm_get_apm_state(g_apm);
+	struct q6apm *apm = READ_ONCE(g_apm);
+
+	if (apm)
+		return q6apm_get_apm_state(apm);
 
 	return false;
 }
@@ -881,25 +883,34 @@ static int apm_probe(gpr_device_t *gdev)
 
 	idr_init(&apm->modules_idr);
 
-	g_apm = apm;
+	WRITE_ONCE(g_apm, apm);
 
 	q6apm_get_apm_state(apm);
 
 	ret = snd_soc_register_component(dev, &q6apm_audio_component, NULL, 0);
 	if (ret < 0) {
 		dev_err(dev, "failed to register q6apm: %d\n", ret);
+		if (READ_ONCE(g_apm) == apm)
+			WRITE_ONCE(g_apm, NULL);
 		return ret;
 	}
 
 	ret = of_platform_populate(dev->of_node, NULL, NULL, dev);
-	if (ret)
+	if (ret) {
+		if (READ_ONCE(g_apm) == apm)
+			WRITE_ONCE(g_apm, NULL);
 		snd_soc_unregister_component(dev);
+	}
 
 	return ret;
 }
 
 static void apm_remove(gpr_device_t *gdev)
 {
+	struct q6apm *apm = dev_get_drvdata(&gdev->dev);
+
+	if (READ_ONCE(g_apm) == apm)
+		WRITE_ONCE(g_apm, NULL);
 	of_platform_depopulate(&gdev->dev);
 	snd_soc_unregister_component(&gdev->dev);
 }
