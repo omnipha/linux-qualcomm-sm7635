@@ -13,7 +13,7 @@
 
 ✅ works · 🟡 partial · ⚪ not measured · 🔴 blocked
 
-Measured on one unit (`mb003`), latest suspend measurement on `7.3.0-ge4787e269944` (`main` `7cfab83b9bd0`) over `#1`–`#43` baseline. Results do not transfer to other units or models.
+Measured on one unit (`mb003`), latest measurements on `7.3.0-ge4f4e07ebacd` (`main` `e4f4e07ebacd`) over `#1`–`#44` baseline. Results do not transfer to other units or models.
 
 ## 🧱 Core
 
@@ -35,7 +35,7 @@ Measured on one unit (`mb003`), latest suspend measurement on `7.3.0-ge4787e2699
 | ✅ | Touch | FocalTech FTS SPI, `input2`, physical multi-touch verified | |
 | ✅ | GPU | Adreno A810, GMU and `freedreno` OpenGL ES 3.2 | |
 | ✅ | Keys | Power, volume down/up, Essential/AI key | |
-| 🟡 | Haptics | `i2c8` live, `0x5f` responds `0x6b`; no RT6010 driver | [#47](https://github.com/omnipha/linux-qualcomm-sm7635/issues/47) |
+| 🟡 | Haptics | `rt6010-haptics` `8-005f` (`f0=167.5 Hz`), `FF_RUMBLE` ioctl ok; owner feel untested | [#47](https://github.com/omnipha/linux-qualcomm-sm7635/issues/47) |
 | 🔴 | Fingerprint | `goodix_fp` wrapper bound; SPI capture blocked on TZ TA | [#48](https://github.com/omnipha/linux-qualcomm-sm7635/issues/48) |
 
 ## 📡 Connectivity
@@ -47,7 +47,7 @@ Measured on one unit (`mb003`), latest suspend measurement on `7.3.0-ge4787e2699
 | 🟡 | USB Type-C | Gadget (`usb0`, `ttyGS0`), UCSI, FSA4480 work; host (OTG) untested | [#49](https://github.com/omnipha/linux-qualcomm-sm7635/issues/49) |
 | 🟡 | Modem, IPA | MPSS + `rmnet_ipa0` up, IMEI via QRTR; no SIM tested | [#50](https://github.com/omnipha/linux-qualcomm-sm7635/issues/50) |
 | ⚪ | GPS, GNSS | Not measured (MPSS PDS v2 QRTR service present) | [#51](https://github.com/omnipha/linux-qualcomm-sm7635/issues/51) |
-| 🟡 | NFC | `st_nci_i2c` bound on `i2c1`; NCI 2.0 vs NDLC framing | [#52](https://github.com/omnipha/linux-qualcomm-sm7635/issues/52) |
+| 🟡 | NFC | `st_nci_i2c` raw NCI v2.0 `DEV_UP` + `START_POLL` pass; tag tap untested | [#52](https://github.com/omnipha/linux-qualcomm-sm7635/issues/52) |
 
 ## 🔊 Media and sensors
 
