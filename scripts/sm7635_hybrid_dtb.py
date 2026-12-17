@@ -3549,7 +3549,10 @@ def patch_lpass_audio(dts: str) -> str:
 
     snd_start, snd_end = find_node_block(dts, r'^\tsound \{$')
     snd_blk = dts[snd_start:snd_end]
-    routing_prop = """\t\taudio-routing = "AMIC1", "MIC BIAS1",
+    routing_prop = """\t\taudio-routing = "IN1_HPHL", "HPHL_OUT",
+\t\t\t\t"IN2_HPHR", "HPHR_OUT",
+\t\t\t\t"IN3_AUX", "AUX_OUT",
+\t\t\t\t"AMIC1", "MIC BIAS1",
 \t\t\t\t"AMIC2", "MIC BIAS2",
 \t\t\t\t"AMIC3", "MIC BIAS3",
 \t\t\t\t"TX SWR_INPUT0", "ADC1_OUTPUT",
