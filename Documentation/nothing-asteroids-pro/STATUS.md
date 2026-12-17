@@ -54,7 +54,7 @@ Measured on one unit (`mb003`), latest measurements on `7.3.0-ge4f4e07ebacd` (`m
 | | Area | State | Open |
 |---|---|---|---|
 | ✅ | Speakers, mics | ADSP + dual TFA9873 speakers + WCD9378 3-ADC capture | |
-| 🟡 | Earpiece, headset | WCD9378 RX playback and MBHC jack detection unimplemented | [#53](https://github.com/omnipha/linux-qualcomm-sm7635/issues/53) |
+| 🟡 | Earpiece, headset | `MultiMedia3` RX DAPM/SWR (`EAR`/`HPHL`/`HPHR`) passes; acoustic & MBHC open | [#53](https://github.com/omnipha/linux-qualcomm-sm7635/issues/53) |
 | ✅ | Video codec | `qcom-iris` H.264/HEVC hardware encode and decode | |
 | ✅ | Flash, glyph LEDs | `pm7550` flash/torch + `aw20036` 36 glyph LEDs | |
 | ✅ | Cameras | 50MP main/tele/front + 8MP UW raw RDI, 2 VCMs, 4 EEPROMs | |
