@@ -46,7 +46,7 @@ Measured on one unit (`mb003`), latest measurements on `7.3.0-ge4f4e07ebacd` (`m
 | ✅ | Bluetooth | WCN6750 (`ttyHS0`), `hci0` UP, LE/BR-EDR scan verified | |
 | 🟡 | USB Type-C | Gadget (`usb0`, `ttyGS0`), UCSI, FSA4480 work; host (OTG) untested | [#49](https://github.com/omnipha/linux-qualcomm-sm7635/issues/49) |
 | 🟡 | Modem, IPA | MPSS + `rmnet_ipa0` up, IMEI via QRTR; no SIM tested | [#50](https://github.com/omnipha/linux-qualcomm-sm7635/issues/50) |
-| ⚪ | GPS, GNSS | Not measured (MPSS PDS v2 QRTR service present) | [#51](https://github.com/omnipha/linux-qualcomm-sm7635/issues/51) |
+| 🟡 | GPS, GNSS | MPSS QMI LOC (`0x00BA`+`0x0021`+`0x0022`) streams 1 Hz reports; indoor `0` SV, outdoor fix untested | [#51](https://github.com/omnipha/linux-qualcomm-sm7635/issues/51) |
 | 🟡 | NFC | `st_nci_i2c` raw NCI v2.0 `DEV_UP` + `START_POLL` pass; tag tap untested | [#52](https://github.com/omnipha/linux-qualcomm-sm7635/issues/52) |
 
 ## 🔊 Media and sensors

@@ -346,7 +346,9 @@ if [ -d /vendor/firmware_mnt/image ]; then
 	for j in /vendor/firmware_mnt/image/*.jsn /vendor/firmware_mnt/image/adsp* /vendor/firmware_mnt/image/cdsp* /vendor/firmware_mnt/image/ipa_fws.* /vendor/firmware_mnt/image/modem.*; do
 		[ -e "$j" ] && ln -sfn "$j" "/lib/firmware/${j##*/}"
 	done
+	[ -d /vendor/firmware_mnt/image/modem_pr ] && ln -sfn /vendor/firmware_mnt/image/modem_pr /lib/firmware/modem_pr
 	ln -sfn /vendor/firmware_mnt /readonly/vendor/firmware_mnt
+	ln -sfn /vendor/firmware_mnt /readonly/firmware
 fi
 
 if ! mountpoint -q /vendor/bt_firmware 2>/dev/null; then
