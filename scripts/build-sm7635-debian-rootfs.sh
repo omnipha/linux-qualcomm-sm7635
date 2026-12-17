@@ -231,6 +231,10 @@ EOF
 # Nothing Phone (3a) Pro: SSC accelerometer is mounted rotated 180 degrees (z stays)
 SUBSYSTEM=="misc", KERNEL=="fastrpc-adsp*", ENV{ACCEL_MOUNT_MATRIX}="-1, 0, 0; 0, -1, 0; 0, 0, 1"
 EOF
+	sudo -n tee "${root}/etc/udev/rules.d/83-sm7635-dma-heap.rules" >/dev/null <<'EOF'
+# Allow unprivileged camera/media users in the video group (libcamera SoftISP) to open /dev/dma_heap/system
+SUBSYSTEM=="dma_heap", KERNEL=="system", GROUP="video", MODE="0660"
+EOF
 
 	sudo -n tee "${root}/etc/systemd/logind.conf.d/10-sm7635-ignore-power.conf" >/dev/null <<'EOF'
 [Login]
