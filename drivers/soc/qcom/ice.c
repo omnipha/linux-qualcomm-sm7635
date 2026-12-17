@@ -16,6 +16,7 @@
 #include <linux/of.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
+#include <linux/pm_runtime.h>
 #include <linux/xarray.h>
 
 #include <linux/firmware/qcom/qcom_scm.h>
@@ -110,6 +111,7 @@ struct qcom_ice {
 
 	struct clk *core_clk;
 	struct clk *iface_clk;
+	bool clk_enabled;
 	bool use_hwkm;
 	bool hwkm_init_complete;
 	u8 hwkm_version;
@@ -315,6 +317,9 @@ int qcom_ice_resume(struct qcom_ice *ice)
 	struct device *dev = ice->dev;
 	int err;
 
+	if (ice->clk_enabled)
+		return 0;
+
 	err = clk_prepare_enable(ice->core_clk);
 	if (err) {
 		dev_err(dev, "Failed to enable core clock: %d\n", err);
@@ -324,8 +329,10 @@ int qcom_ice_resume(struct qcom_ice *ice)
 	err = clk_prepare_enable(ice->iface_clk);
 	if (err) {
 		dev_err(dev, "Failed to enable iface clock: %d\n", err);
+		clk_disable_unprepare(ice->core_clk);
 		return err;
 	}
+	ice->clk_enabled = true;
 	qcom_ice_hwkm_init(ice);
 	return qcom_ice_wait_bist_status(ice);
 }
@@ -333,9 +340,13 @@ EXPORT_SYMBOL_GPL(qcom_ice_resume);
 
 int qcom_ice_suspend(struct qcom_ice *ice)
 {
+	if (!ice->clk_enabled)
+		return 0;
+
 	clk_disable_unprepare(ice->iface_clk);
 	clk_disable_unprepare(ice->core_clk);
 	ice->hwkm_init_complete = false;
+	ice->clk_enabled = false;
 
 	return 0;
 }
@@ -601,6 +612,8 @@ static struct qcom_ice *qcom_ice_create(struct device *dev,
 	if (IS_ERR(engine->iface_clk))
 		return ERR_CAST(engine->iface_clk);
 
+	engine->clk_enabled = true;
+
 	if (!qcom_ice_check_supported(engine))
 		return ERR_PTR(-EOPNOTSUPP);
 
@@ -675,7 +688,9 @@ static struct qcom_ice *of_qcom_ice_get(struct device *dev)
 			return ice;
 	}
 
-	link = device_link_add(dev, &pdev->dev, DL_FLAG_AUTOREMOVE_SUPPLIER);
+	link = device_link_add(dev, &pdev->dev,
+			       DL_FLAG_AUTOREMOVE_SUPPLIER |
+			       DL_FLAG_PM_RUNTIME | DL_FLAG_RPM_ACTIVE);
 	if (!link) {
 		dev_err(&pdev->dev,
 			"Failed to create device link to consumer %s\n",
@@ -756,7 +771,11 @@ static int qcom_ice_probe(struct platform_device *pdev)
 		return PTR_ERR(engine);
 	}
 
+	platform_set_drvdata(pdev, engine);
 	xa_store(&ice_handles, phandle, engine, GFP_KERNEL);
+
+	pm_runtime_set_active(&pdev->dev);
+	devm_pm_runtime_enable(&pdev->dev);
 
 	return 0;
 }
@@ -764,10 +783,33 @@ static int qcom_ice_probe(struct platform_device *pdev)
 static void qcom_ice_remove(struct platform_device *pdev)
 {
 	unsigned long phandle = pdev->dev.of_node->phandle;
+	struct qcom_ice *ice = platform_get_drvdata(pdev);
+
+	if (ice)
+		qcom_ice_resume(ice);
 
 	guard(mutex)(&ice_mutex);
 	xa_store(&ice_handles, phandle, NULL, GFP_KERNEL);
 }
+
+static int qcom_ice_runtime_suspend(struct device *dev)
+{
+	struct qcom_ice *ice = dev_get_drvdata(dev);
+
+	return ice ? qcom_ice_suspend(ice) : 0;
+}
+
+static int qcom_ice_runtime_resume(struct device *dev)
+{
+	struct qcom_ice *ice = dev_get_drvdata(dev);
+
+	return ice ? qcom_ice_resume(ice) : 0;
+}
+
+static const struct dev_pm_ops qcom_ice_pm_ops = {
+	RUNTIME_PM_OPS(qcom_ice_runtime_suspend, qcom_ice_runtime_resume, NULL)
+	SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
+};
 
 static const struct of_device_id qcom_ice_of_match_table[] = {
 	{ .compatible = "qcom,inline-crypto-engine" },
@@ -780,6 +822,7 @@ static struct platform_driver qcom_ice_driver = {
 	.remove	= qcom_ice_remove,
 	.driver = {
 		.name = "qcom-ice",
+		.pm = pm_ptr(&qcom_ice_pm_ops),
 		.of_match_table = qcom_ice_of_match_table,
 	},
 };

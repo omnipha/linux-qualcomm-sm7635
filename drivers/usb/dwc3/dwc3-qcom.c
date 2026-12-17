@@ -719,6 +719,7 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 	device_init_wakeup(&pdev->dev, wakeup_source);
 
 	qcom->is_suspended = false;
+	pm_runtime_allow(dev);
 
 	return 0;
 
