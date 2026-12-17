@@ -25,6 +25,7 @@ struct q6prm {
 	struct gpr_ibasic_rsp_result_t result;
 	struct mutex lock;
 	struct kref ref;
+	bool ready;
 	bool dead;
 };
 
@@ -294,6 +295,21 @@ int q6prm_set_lpass_clock(struct device *dev, int clk_id, int clk_attr, int clk_
 }
 EXPORT_SYMBOL_GPL(q6prm_set_lpass_clock);
 
+bool q6prm_is_ready(void)
+{
+	struct q6prm *prm = q6prm_get_active();
+	bool ready;
+
+	if (!prm)
+		return false;
+
+	ready = READ_ONCE(prm->ready);
+	q6prm_put_active(prm);
+
+	return ready;
+}
+EXPORT_SYMBOL_GPL(q6prm_is_ready);
+
 static int prm_callback(const struct gpr_resp_pkt *data, void *priv, int op)
 {
 	gpr_device_t *gdev = priv;
@@ -345,11 +361,16 @@ static int prm_probe(gpr_device_t *gdev)
 		spin_lock(&q6prm_active_lock);
 		if (g_q6prm == cc)
 			g_q6prm = NULL;
+		WRITE_ONCE(cc->ready, false);
 		WRITE_ONCE(cc->dead, true);
 		spin_unlock(&q6prm_active_lock);
 		q6prm_put_active(cc);
 		return ret;
 	}
+
+	spin_lock(&q6prm_active_lock);
+	WRITE_ONCE(cc->ready, true);
+	spin_unlock(&q6prm_active_lock);
 
 	return 0;
 }
@@ -361,6 +382,7 @@ static void prm_remove(gpr_device_t *gdev)
 	spin_lock(&q6prm_active_lock);
 	if (g_q6prm == prm)
 		g_q6prm = NULL;
+	WRITE_ONCE(prm->ready, false);
 	WRITE_ONCE(prm->dead, true);
 	spin_unlock(&q6prm_active_lock);
 

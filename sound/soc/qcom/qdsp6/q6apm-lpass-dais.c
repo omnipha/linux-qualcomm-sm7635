@@ -521,6 +521,9 @@ static int q6apm_lpass_dai_dev_probe(struct platform_device *pdev)
 	int num_dais;
 	int ret;
 
+	if (!q6prm_is_ready())
+		return -EPROBE_DEFER;
+
 	dai_data = devm_kzalloc(dev, sizeof(*dai_data), GFP_KERNEL);
 	if (!dai_data)
 		return -ENOMEM;

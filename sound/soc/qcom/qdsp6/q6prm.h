@@ -138,4 +138,12 @@ int q6prm_vote_lpass_core_hw(struct device *dev, uint32_t hw_block_id,
 			     const char *client_name, uint32_t *client_handle);
 int q6prm_unvote_lpass_core_hw(struct device *dev, uint32_t hw_block_id,
 			       uint32_t client_handle);
+#if IS_ENABLED(CONFIG_SND_SOC_QDSP6_PRM)
+bool q6prm_is_ready(void);
+#else
+static inline bool q6prm_is_ready(void)
+{
+	return true;
+}
+#endif
 #endif /* __Q6PRM_H__ */
