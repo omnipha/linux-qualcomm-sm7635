@@ -1003,6 +1003,8 @@ static void qcom_geni_serial_stop_rx_dma(struct uart_port *uport)
 	if (done) {
 		writel(RX_EOT | RX_DMA_DONE,
 				uport->membase + SE_DMA_RX_IRQ_CLR);
+		qcom_geni_serial_poll_bitfield(uport, SE_GENI_STATUS,
+					       S_GENI_CMD_ACTIVE, 0);
 	} else {
 		qcom_geni_serial_abort_rx(uport);
 
@@ -1012,7 +1014,9 @@ static void qcom_geni_serial_stop_rx_dma(struct uart_port *uport)
 		writel(RX_RESET_DONE | RX_DMA_DONE,
 				uport->membase + SE_DMA_RX_IRQ_CLR);
 	}
-
+	/* Clear S_CMD_CANCEL_EN / S_CMD_DONE_EN so the level IRQ drops cleanly. */
+	writel(readl(uport->membase + SE_GENI_S_IRQ_STATUS),
+	       uport->membase + SE_GENI_S_IRQ_CLEAR);
 }
 
 static void qcom_geni_serial_start_rx_dma(struct uart_port *uport)
@@ -1197,6 +1201,21 @@ static void qcom_geni_serial_handle_tx_dma(struct uart_port *uport)
 		uart_write_wakeup(uport);
 }
 
+static bool qcom_geni_serial_clear_irqs(struct uart_port *uport)
+{
+	u32 s_irq = readl(uport->membase + SE_GENI_S_IRQ_STATUS);
+	u32 dma_rx = readl(uport->membase + SE_DMA_RX_IRQ_STAT);
+	u32 m_irq = readl(uport->membase + SE_GENI_M_IRQ_STATUS);
+	u32 dma_tx = readl(uport->membase + SE_DMA_TX_IRQ_STAT);
+
+	writel(s_irq, uport->membase + SE_GENI_S_IRQ_CLEAR);
+	writel(dma_rx, uport->membase + SE_DMA_RX_IRQ_CLR);
+	writel(m_irq, uport->membase + SE_GENI_M_IRQ_CLEAR);
+	writel(dma_tx, uport->membase + SE_DMA_TX_IRQ_CLR);
+
+	return s_irq || dma_rx || m_irq || dma_tx;
+}
+
 static irqreturn_t qcom_geni_serial_isr(int isr, void *dev)
 {
 	u32 m_irq_en;
@@ -1211,8 +1230,23 @@ static irqreturn_t qcom_geni_serial_isr(int isr, void *dev)
 	struct tty_port *tport = &uport->state->port;
 	struct qcom_geni_serial_port *port = to_dev_port(uport);
 
-	if (uport->suspended)
+	if (pm_runtime_status_suspended(uport->dev))
 		return IRQ_NONE;
+
+	/*
+	 * uart_suspend_port() sets uport->suspended before ops->shutdown()
+	 * disables uport->irq; clear any pending level IRQ while clocks are
+	 * still on so it cannot storm and trigger spurious-IRQ disable.
+	 */
+	if (uport->suspended) {
+		bool cleared;
+
+		uart_port_lock(uport);
+		cleared = qcom_geni_serial_clear_irqs(uport);
+		uart_port_unlock(uport);
+
+		return cleared ? IRQ_HANDLED : IRQ_NONE;
+	}
 
 	uart_port_lock(uport);
 
@@ -1333,6 +1367,7 @@ static void qcom_geni_serial_shutdown(struct uart_port *uport)
 	qcom_geni_serial_stop_rx(uport);
 
 	qcom_geni_serial_cancel_tx_cmd(uport);
+	qcom_geni_serial_clear_irqs(uport);
 	uart_port_unlock_irq(uport);
 
 	pm_runtime_put_sync(uport->dev);
