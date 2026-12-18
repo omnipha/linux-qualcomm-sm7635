@@ -13,7 +13,7 @@
 
 ✅ works · 🟡 partial · ⚪ not measured · 🔴 blocked
 
-Measured on one unit (`mb003`), latest measurements on `7.3.0-ge4f4e07ebacd` (`main` `e4f4e07ebacd`) over `#1`–`#44` baseline. Results do not transfer to other units or models.
+Measured on one unit (`mb003`), latest measurements on `7.3.0-g474419aa0625` (`main` `474419aa0625`) over `#1`–`#59` baseline. Results do not transfer to other units or models.
 
 ## 🧱 Core
 
@@ -25,7 +25,7 @@ Measured on one unit (`mb003`), latest measurements on `7.3.0-ge4f4e07ebacd` (`m
 | ✅ | CPU, thermal, bwmon | 8 CPUs, 3 cpufreq policies, 44 thermal zones, LLCC bwmon | |
 | ✅ | Crash logs, TRNG | `pstore` / `ramoops`, `qcom_rng` hardware TRNG | |
 | ✅ | Compute DSP | CDSP PAS `remoteproc2`, `/dev/fastrpc-cdsp` | |
-| 🟡 | System suspend | `s2idle` + `deep` pass (`apss` + `cx-ret`); `aosd`/`cxsd`/`ddr` = 0 | [#44](https://github.com/omnipha/linux-qualcomm-sm7635/issues/44) |
+| 🟡 | System suspend | `s2idle` + `deep` pass (`apss` + `cx-ret`); runtime PM `usb30_prim_gdsc`/`ufs_phy_gdsc` collapse | [#44](https://github.com/omnipha/linux-qualcomm-sm7635/issues/44) |
 
 ## 🖥️ Display and input
 
@@ -54,7 +54,7 @@ Measured on one unit (`mb003`), latest measurements on `7.3.0-ge4f4e07ebacd` (`m
 | | Area | State | Open |
 |---|---|---|---|
 | ✅ | Speakers, mics | ADSP + dual TFA9873 speakers + WCD9378 3-ADC capture | |
-| 🟡 | Earpiece, headset | `MultiMedia3` RX DAPM/SWR (`EAR`/`HPHL`/`HPHR`) passes; acoustic & MBHC open | [#53](https://github.com/omnipha/linux-qualcomm-sm7635/issues/53) |
+| 🟡 | Earpiece, headset | `MultiMedia3` EAR path (`hw:0,2`) + MBHC jack controls/`input6` pass; physical plug/acoustic open | [#53](https://github.com/omnipha/linux-qualcomm-sm7635/issues/53) |
 | ✅ | Video codec | `qcom-iris` H.264/HEVC hardware encode and decode | |
 | ✅ | Flash, glyph LEDs | `pm7550` flash/torch + `aw20036` 36 glyph LEDs | |
 | ✅ | Cameras | 50MP main/tele/front + 8MP UW raw RDI, 2 VCMs, 4 EEPROMs | |
