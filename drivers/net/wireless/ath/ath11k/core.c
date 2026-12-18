@@ -1197,6 +1197,8 @@ static int ath11k_core_suspend_wow(struct ath11k_base *ab)
 	ret = ath11k_hif_suspend(ab);
 	if (ret) {
 		ath11k_warn(ab, "failed to suspend hif: %d\n", ret);
+		ath11k_hif_ce_irq_enable(ab);
+		ath11k_hif_irq_enable(ab);
 		return ret;
 	}
 
@@ -2656,7 +2658,10 @@ static int ath11k_core_pm_notify(struct notifier_block *nb,
 
 	switch (action) {
 	case PM_SUSPEND_PREPARE:
-		ab->actual_pm_policy = ab->pm_policy;
+		if (ab->pm_policy == ATH11K_PM_WOW && !device_may_wakeup(ab->dev))
+			ab->actual_pm_policy = ATH11K_PM_DEFAULT;
+		else
+			ab->actual_pm_policy = ab->pm_policy;
 		break;
 	case PM_HIBERNATION_PREPARE:
 		ab->actual_pm_policy = ATH11K_PM_DEFAULT;
@@ -2693,6 +2698,8 @@ int ath11k_core_init(struct ath11k_base *ab)
 	dmi_id = dmi_first_match(ath11k_pm_quirk_table);
 	if (dmi_id)
 		ab->pm_policy = (kernel_ulong_t)dmi_id->driver_data;
+	else if (ab->hw_params.smp2p_wow_exit)
+		ab->pm_policy = ATH11K_PM_WOW;
 	else
 		ab->pm_policy = ATH11K_PM_DEFAULT;
 
