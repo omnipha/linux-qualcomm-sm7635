@@ -146,13 +146,16 @@ do_switch_root() {
 	mount --move /newroot/dev /dev 2>/dev/null || true
 }
 
-clear_early_fastboot_guard() {
+clear_early_reboot_reason() {
 	for _nv in /sys/devices/platform/soc/*qcom,spmi/spmi-0/0-00/*sdam@7100*/spmi_sdam*/nvmem; do
 		[ -w "$_nv" ] || continue
 		if dd if=/dev/zero of="$_nv" bs=1 seek=72 count=1 conv=notrunc 2>/dev/null; then
 			log 'boot-guard: cleared early bootloader reboot reason (0x48=0x00)'
 		fi
 	done
+}
+
+disarm_early_watchdogs() {
 	for _wd in /dev/watchdog0 /dev/watchdog1; do
 		[ -c "$_wd" ] || continue
 		_st=$(cat "/sys/class/watchdog/${_wd##*/}/state" 2>/dev/null || echo "")
@@ -161,6 +164,22 @@ clear_early_fastboot_guard() {
 			log "boot-guard: disarmed early hardware watchdog ${_wd##*/}"
 		fi
 	done
+}
+
+ping_early_watchdogs() {
+	for _wd in /dev/watchdog0 /dev/watchdog1; do
+		[ -c "$_wd" ] || continue
+		_st=$(cat "/sys/class/watchdog/${_wd##*/}/state" 2>/dev/null || echo "")
+		if [ "$_st" = "active" ]; then
+			printf '\n' > "$_wd" 2>/dev/null || true
+			log "boot-guard: pinged early hardware watchdog ${_wd##*/} for switch_root"
+		fi
+	done
+}
+
+clear_early_fastboot_guard() {
+	clear_early_reboot_reason
+	disarm_early_watchdogs
 }
 
 guard_write_state() {
@@ -297,8 +316,8 @@ guard_handle_newroot() {
 	if [ "$G_ATTEMPTS" -lt "$G_MAX_ATTEMPTS" ]; then
 		G_ATTEMPTS=$((G_ATTEMPTS + 1))
 		guard_write_state "$_gstate"
-		clear_early_fastboot_guard
-		log "boot-guard: armed attempt ${G_ATTEMPTS}/${G_MAX_ATTEMPTS} (target=${G_TARGET:-unknown})"
+		clear_early_reboot_reason
+		log "boot-guard: armed attempt ${G_ATTEMPTS}/${G_MAX_ATTEMPTS} (target=${G_TARGET:-unknown}; hardware watchdog kept active)"
 		return 0
 	fi
 
@@ -380,6 +399,9 @@ if [ "$sm7635_no_switch" -eq 0 ] && [ -n "$sm7635_root" ] && [ -x /bin/switch_ro
 				if ! /sbin/gadget-setup.sh >/run/gadget-setup-pre.log 2>&1; then
 					log "WARN: pre-switch gadget-setup failed: $(cat /run/gadget-setup-pre.log 2>/dev/null || true)"
 				fi
+				if [ "${G_MODE:-}" = "armed" ]; then
+					ping_early_watchdogs
+				fi
 				do_switch_root /sbin/init
 				log "WARN: switch_root /sbin/init failed; falling back to initramfs"
 			elif [ -x /newroot/bin/busybox ] && [ -x /newroot/bin/sh ] && [ -x /sbin/omnipha-root-init ]; then
@@ -398,6 +420,9 @@ if [ "$sm7635_no_switch" -eq 0 ] && [ -n "$sm7635_root" ] && [ -x /bin/switch_ro
 		log "WARN: persistent root device $sm7635_root not found after 5s; staying in initramfs"
 	fi
 fi
+
+# Entering initramfs recovery shell: disarm hardware watchdog so SSH console stays alive.
+disarm_early_watchdogs
 
 # Configure and bind USB-C composite gadget (usb0 + ttyGS0).
 if gadget_msg=$(/sbin/gadget-setup.sh 2>&1); then

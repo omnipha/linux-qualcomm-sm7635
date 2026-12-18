@@ -37,10 +37,12 @@ static int nvmem_reboot_mode_write(struct reboot_mode_driver *reboot,
 	nvmem_rbm = container_of(reboot, struct nvmem_reboot_mode, reboot);
 
 	ret = nvmem_cell_write(nvmem_rbm->cell, &magic, nvmem_rbm->cell_len);
-	if (ret < 0)
+	if (ret < 0) {
 		dev_err(reboot->dev, "update reboot mode bits failed\n");
+		return ret;
+	}
 
-	return ret;
+	return 0;
 }
 
 static int nvmem_reboot_mode_panic(struct notifier_block *nb,
@@ -112,6 +114,9 @@ static int nvmem_reboot_mode_probe(struct platform_device *pdev)
 			dev_info(&pdev->dev,
 				 "early boot guard armed (mode=0x%x)\n",
 				 nvmem_rbm->panic_magic);
+		else
+			dev_warn(&pdev->dev,
+				 "early boot guard failed (%d)\n", ret);
 	}
 
 	if (nvmem_rbm->panic_magic) {

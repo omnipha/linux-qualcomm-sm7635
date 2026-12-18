@@ -10,11 +10,21 @@ guard_mode() {
 	awk -F= '$1 == "MODE" { print $2; exit }' "$STATE_FILE" 2>/dev/null
 }
 
-# If an experimental boot is armed, enforce a confirmation deadline that is
-# always longer than sm7635-guard-confirm's hold (SM7635_GUARD_DEADLINE_S,
+# If an experimental boot is armed, keep the early hardware watchdog
+# (/dev/watchdog0) petted until confirmation, and enforce a confirmation
+# deadline longer than sm7635-guard-confirm's hold (SM7635_GUARD_DEADLINE_S,
 # default 720s), then reboot to trigger the initramfs rollback. A healthy
 # boot is never rebooted before it could confirm.
+wdt_active=0
+wdt_state=$(cat /sys/class/watchdog/watchdog0/state 2>/dev/null || true)
 if [ "$(guard_mode)" = "armed" ]; then
+	if [ -c /dev/watchdog0 ] && [ "$wdt_state" = "active" ]; then
+		if exec 3>/dev/watchdog0 2>/dev/null; then
+			wdt_active=1
+			printf '\n' >&3 2>/dev/null || true
+			logger -t sm7635-watchdog "adopted active hardware watchdog /dev/watchdog0 while MODE=armed" 2>/dev/null || true
+		fi
+	fi
 	waited=0
 	deadline_s="${SM7635_GUARD_DEADLINE_S:-720}"
 	case "$deadline_s" in ''|*[!0-9]*) deadline_s=720 ;; esac
@@ -22,14 +32,24 @@ if [ "$(guard_mode)" = "armed" ]; then
 		if [ "$(guard_mode)" != "armed" ]; then
 			break
 		fi
+		if [ "$wdt_active" -eq 1 ]; then
+			printf '\n' >&3 2>/dev/null || true
+		fi
 		sleep 5
 		waited=$((waited + 5))
 	done
+	if [ "$wdt_active" -eq 1 ]; then
+		printf 'V' >&3 2>/dev/null || true
+		exec 3>&- 2>/dev/null || true
+		wdt_active=0
+	fi
 	if [ "$(guard_mode)" = "armed" ]; then
 		logger -t sm7635-watchdog "armed experimental boot did not confirm within ${deadline_s}s; rebooting for automatic rollback" 2>/dev/null || true
 		sync
 		exec /sbin/reboot -f
 	fi
+elif [ -c /dev/watchdog0 ] && [ "$wdt_state" = "active" ]; then
+	printf 'V' >/dev/watchdog0 2>/dev/null || true
 fi
 
 timeout_s=600
