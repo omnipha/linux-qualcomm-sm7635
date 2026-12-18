@@ -31,9 +31,9 @@ Measured on one unit (`mb003`), latest measurements on `7.3.0-ge4f4e07ebacd` (`m
 
 | | Area | State | Open |
 |---|---|---|---|
-| ✅ | Display | 1080×2392, 120 Hz, `rm69220`; `keel` GLES2 compositing, `deck`/`rudder` CPU (GTK3) | [#59](https://github.com/omnipha/linux-qualcomm-sm7635/issues/59) |
+| ✅ | Display | 1080×2392, 120 Hz, `rm69220`; `keel` GLES2 compositing, `deck`/`rudder` intentionally CPU-rendered (GTK3 Cairo) | [#59](https://github.com/omnipha/linux-qualcomm-sm7635/issues/59) |
 | ✅ | Touch | FocalTech FTS SPI, `input2`, physical multi-touch verified | |
-| ✅ | GPU | Adreno A810 (`freedreno` ES 3.2); `keel` + GTK4 on GPU, `deck`/`rudder` Cairo CPU | [#59](https://github.com/omnipha/linux-qualcomm-sm7635/issues/59) |
+| ✅ | GPU | Adreno A810 (`freedreno` ES 3.2); `keel` + GTK4 on GPU, shell (`deck`/`rudder`) stays GTK3 Cairo CPU | [#59](https://github.com/omnipha/linux-qualcomm-sm7635/issues/59) |
 | ✅ | Keys | Power, volume down/up, Essential/AI key | |
 | 🟡 | Haptics | `rt6010-haptics` `8-005f` (`f0=167.5 Hz`), `FF_RUMBLE` ioctl ok; owner feel untested | [#47](https://github.com/omnipha/linux-qualcomm-sm7635/issues/47) |
 | 🔴 | Fingerprint | `goodix_fp` wrapper bound; SPI capture blocked on TZ TA | [#48](https://github.com/omnipha/linux-qualcomm-sm7635/issues/48) |
