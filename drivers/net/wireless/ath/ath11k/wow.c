@@ -878,8 +878,6 @@ int ath11k_wow_init(struct ath11k *ar)
 	ar->hw->wiphy->wowlan = &ar->wow.wowlan_support;
 
 	device_set_wakeup_capable(ar->ab->dev, true);
-	if (ar->ab->hw_params.smp2p_wow_exit)
-		device_set_wakeup_enable(ar->ab->dev, true);
 
 	return 0;
 }
