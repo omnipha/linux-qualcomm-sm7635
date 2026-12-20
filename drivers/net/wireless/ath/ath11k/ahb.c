@@ -5,8 +5,10 @@
  */
 
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/platform_device.h>
 #include <linux/property.h>
+#include <linux/suspend.h>
 #include <linux/of_device.h>
 #include <linux/of.h>
 #include <linux/of_reserved_mem.h>
@@ -806,22 +808,6 @@ static const struct ath11k_hif_ops ath11k_ahb_hif_ops_ipq8074 = {
 	.power_up = ath11k_ahb_power_up,
 };
 
-static void ath11k_ahb_hif_ce_irq_enable(struct ath11k_base *ab)
-{
-	if (ab->actual_pm_policy == ATH11K_PM_WOW)
-		ath11k_pci_enable_ce_irqs_except_wake_irq(ab);
-	else
-		ath11k_pcic_ce_irqs_enable(ab);
-}
-
-static void ath11k_ahb_hif_ce_irq_disable(struct ath11k_base *ab)
-{
-	if (ab->actual_pm_policy == ATH11K_PM_WOW)
-		ath11k_pci_disable_ce_irqs_except_wake_irq(ab);
-	else
-		ath11k_pcic_ce_irq_disable_sync(ab);
-}
-
 static const struct ath11k_hif_ops ath11k_ahb_hif_ops_wcn6750 = {
 	.start = ath11k_pcic_start,
 	.stop = ath11k_pcic_stop,
@@ -837,8 +823,8 @@ static const struct ath11k_hif_ops ath11k_ahb_hif_ops_wcn6750 = {
 	.power_up = ath11k_ahb_power_up,
 	.suspend = ath11k_ahb_hif_suspend,
 	.resume = ath11k_ahb_hif_resume,
-	.ce_irq_enable = ath11k_ahb_hif_ce_irq_enable,
-	.ce_irq_disable = ath11k_ahb_hif_ce_irq_disable,
+	.ce_irq_enable = ath11k_pci_enable_ce_irqs_except_wake_irq,
+	.ce_irq_disable = ath11k_pci_disable_ce_irqs_except_wake_irq,
 };
 
 static int ath11k_core_get_rproc(struct ath11k_base *ab)
@@ -1347,64 +1333,116 @@ free_resources:
 	ath11k_ahb_free_resources(ab);
 }
 
-static int ath11k_ahb_pm_suspend(struct device *dev)
-{
-	struct ath11k_base *ab = dev_get_drvdata(dev);
-	int ret;
+#define ATH11K_AHB_MAX_PM_DEVS 4
 
-	if (test_bit(ATH11K_FLAG_QMI_FAIL, &ab->dev_flags))
-		return 0;
-
-	ret = ath11k_core_suspend(ab);
-	if (ret) {
-		ath11k_warn(ab, "failed to suspend core: %d\n", ret);
-		return ret;
-	}
-
-	ret = ath11k_core_suspend_late(ab);
-	if (ret)
-		ath11k_warn(ab, "failed to late suspend core: %d\n", ret);
-
-	return ret;
-}
-
-static int ath11k_ahb_pm_resume(struct device *dev)
-{
-	struct ath11k_base *ab = dev_get_drvdata(dev);
-	int ret;
-
-	if (test_bit(ATH11K_FLAG_QMI_FAIL, &ab->dev_flags))
-		return 0;
-
-	ret = ath11k_core_resume_early(ab);
-	if (ret) {
-		ath11k_warn(ab, "failed to early resume core: %d\n", ret);
-		return ret;
-	}
-
-	ret = ath11k_core_resume(ab);
-	if (ret)
-		ath11k_warn(ab, "failed to resume core: %d\n", ret);
-
-	return ret;
-}
-
-static const struct dev_pm_ops ath11k_ahb_pm_ops = {
-	SYSTEM_SLEEP_PM_OPS(ath11k_ahb_pm_suspend, ath11k_ahb_pm_resume)
-};
+static DEFINE_MUTEX(ath11k_ahb_pm_lock);
+static struct device *ath11k_ahb_pm_devs[ATH11K_AHB_MAX_PM_DEVS];
+static int ath11k_ahb_pm_dev_count;
 
 static struct platform_driver ath11k_ahb_driver = {
 	.driver = {
 		.name = "ath11k",
 		.of_match_table = ath11k_ahb_of_match,
-		.pm = pm_sleep_ptr(&ath11k_ahb_pm_ops),
 	},
 	.probe = ath11k_ahb_probe,
 	.remove = ath11k_ahb_remove,
 	.shutdown = ath11k_ahb_shutdown,
 };
 
-module_platform_driver(ath11k_ahb_driver);
+static int ath11k_ahb_pm_collect_dev(struct device *dev, void *data)
+{
+	struct ath11k_base *ab = dev_get_drvdata(dev);
+
+	if (!ab || ab->hw_rev != ATH11K_HW_WCN6750_HW10)
+		return 0;
+
+	if (ath11k_ahb_pm_dev_count >= ATH11K_AHB_MAX_PM_DEVS) {
+		ath11k_warn(ab, "too many AHB devices for PM detach\n");
+		return 0;
+	}
+
+	ath11k_ahb_pm_devs[ath11k_ahb_pm_dev_count++] = get_device(dev);
+	return 0;
+}
+
+/*
+ * Detach WCN6750 AHB before device probing is blocked on suspend and reattach
+ * in PM_POST_SUSPEND once device_unblock_probing() has run; rproc_boot(wpss)
+ * during dpm_resume() recreates qrtr_smd while probing is deferred.
+ */
+static int ath11k_ahb_pm_notify(struct notifier_block *nb,
+				unsigned long action, void *data)
+{
+	int i, ret;
+
+	switch (action) {
+	case PM_SUSPEND_PREPARE:
+	case PM_HIBERNATION_PREPARE:
+		mutex_lock(&ath11k_ahb_pm_lock);
+		if (ath11k_ahb_pm_dev_count) {
+			mutex_unlock(&ath11k_ahb_pm_lock);
+			break;
+		}
+		ret = driver_for_each_device(&ath11k_ahb_driver.driver, NULL,
+					     NULL, ath11k_ahb_pm_collect_dev);
+		if (ret)
+			pr_warn("ath11k_ahb: failed to enumerate PM devices: %d\n",
+				ret);
+		for (i = 0; i < ath11k_ahb_pm_dev_count; i++)
+			device_release_driver(ath11k_ahb_pm_devs[i]);
+		mutex_unlock(&ath11k_ahb_pm_lock);
+		break;
+	case PM_POST_SUSPEND:
+	case PM_POST_HIBERNATION:
+		mutex_lock(&ath11k_ahb_pm_lock);
+		for (i = 0; i < ath11k_ahb_pm_dev_count; i++) {
+			struct device *dev = ath11k_ahb_pm_devs[i];
+
+			ret = device_attach(dev);
+			if (ret < 0)
+				dev_warn(dev, "failed to reattach ath11k_ahb after resume: %d\n",
+					 ret);
+			put_device(dev);
+			ath11k_ahb_pm_devs[i] = NULL;
+		}
+		ath11k_ahb_pm_dev_count = 0;
+		mutex_unlock(&ath11k_ahb_pm_lock);
+		break;
+	default:
+		break;
+	}
+
+	return NOTIFY_OK;
+}
+
+static struct notifier_block ath11k_ahb_pm_nb = {
+	.notifier_call = ath11k_ahb_pm_notify,
+};
+
+static int __init ath11k_ahb_init(void)
+{
+	int ret;
+
+	ret = platform_driver_register(&ath11k_ahb_driver);
+	if (ret)
+		return ret;
+
+	ret = register_pm_notifier(&ath11k_ahb_pm_nb);
+	if (ret) {
+		platform_driver_unregister(&ath11k_ahb_driver);
+		return ret;
+	}
+
+	return 0;
+}
+module_init(ath11k_ahb_init);
+
+static void __exit ath11k_ahb_exit(void)
+{
+	unregister_pm_notifier(&ath11k_ahb_pm_nb);
+	platform_driver_unregister(&ath11k_ahb_driver);
+}
+module_exit(ath11k_ahb_exit);
 
 MODULE_DESCRIPTION("Driver support for Qualcomm Technologies 802.11ax WLAN AHB devices");
 MODULE_LICENSE("Dual BSD/GPL");
